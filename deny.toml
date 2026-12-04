@@ -29,6 +29,10 @@ allow = [
     "CC0-1.0",
     "Unlicense",
     "Unicode-3.0",
+    "Unicode-DFS-2016",
+    # File-level copyleft (the Symphonia decoders and option-ext). Fine in an MIT program as long as
+    # their source stays available, which it is, unmodified, on crates.io.
+    "MPL-2.0",
 ]
 private = { ignore = true }
 

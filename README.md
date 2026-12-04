@@ -108,4 +108,4 @@ Never put real server addresses, account names or passwords in code, tests, issu
 
 ## Licence
 
-[MIT](LICENSE). The libraries Shanty is built from have their own licences; `deny.toml` lists the kinds of Rust dependency allowed, and wxWidgets is under the [wxWindows Library Licence](https://wxwidgets.org/about/licence/). The packages don't yet include those libraries' licence texts, so add them before handing a package to anyone else.
+[MIT](LICENSE). The libraries Shanty is built from have their own licences; `deny.toml` lists the licences allowed. The Symphonia audio decoders are under the MPL 2.0, and wxWidgets is under the [wxWindows Library Licence](https://wxwidgets.org/about/licence/). The packages don't yet include those libraries' licence texts, so add them before handing a package to anyone else.
