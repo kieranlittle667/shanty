@@ -12,7 +12,7 @@ This is version 0.1, and **it has not yet been tried with a screen reader by a p
 |---|---|
 | Windows 11 (x64) | Built and exercised against Navidrome 0.65.0 |
 | macOS (Apple silicon) | Builds, tests pass, app starts. Not yet used by a person |
-| Linux | Written for, never built |
+| Linux (x64) | Builds, tests pass and packages in CI. Never run |
 
 Also unconfirmed: sound judged by ear, media keys, global shortcuts, internet radio with a working station, and several of the administration forms.
 
