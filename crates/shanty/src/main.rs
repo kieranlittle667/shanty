@@ -1,0 +1,73 @@
+//! Shanty: a screen reader first, keyboard driven player for Navidrome and OpenSubsonic servers.
+
+// No console window behind the app on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod actions;
+mod admin;
+mod app;
+mod commands;
+mod dialogs;
+mod help;
+mod items;
+mod media;
+mod playback;
+mod prefs;
+mod servers;
+mod tasks;
+mod text;
+mod views;
+
+use doorbell::Ring;
+use homeport::Homeport;
+use logkeeper::Logkeeper;
+use shanty_core::config::Settings;
+use wx_utils::post_to_ui;
+use wxdragon::prelude::*;
+
+fn main() {
+    // One copy at a time: a second start brings the first forward.
+    let door = match doorbell::ring("shanty", &[] as &[&str]) {
+        Ok(Ring::Delivered) => return,
+        Ok(Ring::First(door)) => Some(door),
+        Err(_) => None,
+    };
+    let dir = match Homeport::new("Shanty").with_config_override("SHANTY_CONFIG_DIR").create_config_dir() {
+        Ok(dir) => dir,
+        Err(error) => {
+            eprintln!("Shanty can't create its settings folder: {error}");
+            std::process::exit(1);
+        }
+    };
+    let settings = Settings::load(&dir);
+    let _log = Logkeeper::new(&dir, "shanty")
+        .with_crates(["shanty", "shanty_core", "shanty_api"])
+        .init(prefs::log_level(&settings.log_level));
+
+    let started = wxdragon::main(move |_| {
+        let window = app::App::open(settings, dir);
+        let media = media::Media::new(window.frame.get_handle().cast());
+        window.state.borrow_mut().media = media;
+        window.start_timer();
+        media::apply_hotkeys(&window);
+        if let Some(door) = door {
+            door.listen(|_| {
+                post_to_ui(|| {
+                    app::with_app(|app| {
+                        app.frame.iconize(false);
+                        app.frame.raise();
+                    });
+                });
+            });
+        }
+        if window.state.borrow().settings.servers.is_empty() {
+            window.say(&format!("Welcome to Shanty. Press {} Shift N to add your server.", app::COMMAND));
+        } else {
+            window.connect();
+        }
+    });
+    if let Err(error) = started {
+        tracing::error!(%error, "couldn't start the interface");
+        std::process::exit(1);
+    }
+}

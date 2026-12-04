@@ -1,0 +1,12 @@
+[alias]
+xtask = "run -p xtask --release --"
+
+# The Visual C++ runtime is not linked in: wxdragon-sys builds parts of wxWidgets against the DLL
+# runtime regardless, and mixing the two doesn't link in debug and is unsafe in release.
+# Control Flow Guard makes memory bugs harder to exploit, and the load flag takes system DLLs only from System32, so a
+# file planted next to a downloaded copy is ignored.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "control-flow-guard=yes", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "control-flow-guard=yes", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]

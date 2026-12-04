@@ -1,0 +1,36 @@
+; Made into target\release\shanty.iss by the build, for `cargo xtask release --installer`.
+[Setup]
+AppId=Shanty
+AppName=Shanty
+AppVersion=@PROJECT_VERSION@
+AppPublisher=The Shanty contributors
+DefaultDirName={autopf}\Shanty
+DisableProgramGroupPage=yes
+DisableDirPage=auto
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+OutputDir=.
+OutputBaseFilename=shanty_setup-@ARCH_SUFFIX@
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+UninstallDisplayIcon={app}\shanty.exe
+ArchitecturesAllowed=@ARCH_ALLOWED@
+ArchitecturesInstallIn64BitMode=@ARCH_MODE@
+
+[Files]
+Source: "shanty.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "guide.html"; DestDir: "{app}"; Flags: ignoreversion
+Source: "LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+
+; Shanty needs the Microsoft Visual C++ runtime, which this installer does not add.
+
+[Tasks]
+Name: "desktopicon"; Description: "Desktop shortcut"; Flags: unchecked
+
+[Icons]
+Name: "{autoprograms}\Shanty"; Filename: "{app}\shanty.exe"
+Name: "{autodesktop}\Shanty"; Filename: "{app}\shanty.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\shanty.exe"; Description: "Start Shanty"; Flags: nowait postinstall skipifsilent

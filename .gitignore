@@ -1,0 +1,22 @@
+/target/
+
+# Local settings, logs and anything that could hold a secret.
+settings.json
+settings.damaged.json
+*.log
+*.log.1
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+
+# Editor and system files.
+.vs/
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
