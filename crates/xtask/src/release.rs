@@ -69,8 +69,12 @@ pub fn release(options: &[String]) -> Result<()> {
     let licence = built.join("LICENSE.txt");
     fs::copy(root.join("LICENSE"), &licence)?;
     let guide = built.join("guide.html");
+    let credits = built.join("credits.html");
+    let third_party = built.join("THIRD-PARTY-LICENSES.txt");
+    crate::notices::write(&root, &built.join("wxWidgets"), &third_party)?;
+    let documents = [guide.as_path(), credits.as_path(), licence.as_path(), third_party.as_path()];
     let name = format!("shanty-{version}-{}-{}", env::consts::OS, host_arch_suffix());
-    package(&built, &name, &version, &guide, &licence)?;
+    package(&built, &name, &version, &documents)?;
     if installer {
         if !cfg!(windows) {
             return Err("an installer can only be made on Windows".into());
@@ -82,18 +86,26 @@ pub fn release(options: &[String]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "macos"))]
+fn file_name(path: &Path) -> Result<String> {
+    Ok(path.file_name().ok_or("a packaged file has no name")?.to_string_lossy().into_owned())
+}
+
 #[cfg(windows)]
-fn package(built: &Path, name: &str, _version: &str, guide: &Path, licence: &Path) -> Result<()> {
+fn package(built: &Path, name: &str, _version: &str, documents: &[&Path]) -> Result<()> {
     let output = built.join(format!("{name}.zip"));
     let mut zip = shipfitter::package::Zip::create(&output)?;
-    zip.file(&built.join("shanty.exe"), "shanty.exe")?.file(guide, "guide.html")?.file(licence, "LICENSE.txt")?;
+    zip.file(&built.join("shanty.exe"), "shanty.exe")?;
+    for document in documents {
+        zip.file(document, &file_name(document)?)?;
+    }
     zip.finish()?;
     println!("Packaged {}", output.display());
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn package(built: &Path, name: &str, version: &str, guide: &Path, licence: &Path) -> Result<()> {
+fn package(built: &Path, name: &str, version: &str, documents: &[&Path]) -> Result<()> {
     use shipfitter::{
         macos::{self, DeveloperId, MacApp},
         sign::CodeSigner,
@@ -120,7 +132,7 @@ fn package(built: &Path, name: &str, version: &str, guide: &Path, licence: &Path
                 \t<key>LSApplicationCategoryType</key>\n\t<string>public.app-category.music</string>\n\
                 \t<key>NSLocalNetworkUsageDescription</key>\n\t<string>Shanty connects to your music server.</string>\n",
     };
-    let bundle = app.bundle(built, &built.join("shanty"), &[], &[guide, licence])?;
+    let bundle = app.bundle(built, &built.join("shanty"), &[], documents)?;
     // `MACOS_SIGN_IDENTITY` names a certificate in the keychain, if there is one.
     match DeveloperId::from_env() {
         Some(signer) => macos::sign_bundle(&bundle, &[], &signer)?,
@@ -133,13 +145,13 @@ fn package(built: &Path, name: &str, version: &str, guide: &Path, licence: &Path
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn package(built: &Path, name: &str, _version: &str, guide: &Path, licence: &Path) -> Result<()> {
+fn package(built: &Path, name: &str, _version: &str, documents: &[&Path]) -> Result<()> {
     let output = built.join(format!("{name}.tar.gz"));
     let mut tarball = shipfitter::package::TarGz::create(&output)?;
-    tarball
-        .file(&built.join("shanty"), "shanty/shanty")?
-        .file(guide, "shanty/guide.html")?
-        .file(licence, "shanty/LICENSE.txt")?;
+    tarball.file(&built.join("shanty"), "shanty/shanty")?;
+    for document in documents {
+        tarball.file(document, &format!("shanty/{}", file_name(document)?))?;
+    }
     tarball.finish()?;
     println!("Packaged {}", output.display());
     Ok(())

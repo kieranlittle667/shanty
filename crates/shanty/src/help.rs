@@ -24,12 +24,24 @@ fn open_path(app: &App, path: &std::path::Path) {
     }
 }
 
-pub fn show_guide(app: &Rc<App>) {
-    let path = app.state.borrow().dir.join("guide.html");
-    match std::fs::write(&path, GUIDE) {
+/// Built from `docs/credits.md`.
+const CREDITS: &str = include_str!(concat!(env!("OUT_DIR"), "/credits.html"));
+
+/// Writes one of the built-in pages to the settings folder and opens it in the browser.
+fn show_page(app: &Rc<App>, name: &str, page: &str) {
+    let path = app.state.borrow().dir.join(name);
+    match std::fs::write(&path, page) {
         Ok(()) => open_path(app, &path),
-        Err(error) => app.alert(&format!("Couldn't write the guide: {error}")),
+        Err(error) => app.alert(&format!("Couldn't write {name}: {error}")),
     }
+}
+
+pub fn show_guide(app: &Rc<App>) {
+    show_page(app, "guide.html", GUIDE);
+}
+
+pub fn show_credits(app: &Rc<App>) {
+    show_page(app, "credits.html", CREDITS);
 }
 
 pub fn open_folder(app: &Rc<App>) {

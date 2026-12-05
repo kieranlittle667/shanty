@@ -1,5 +1,6 @@
 //! `cargo xtask release` builds Shanty and packages it with `shipfitter`.
 
+mod notices;
 mod release;
 
 use std::{env, process::ExitCode};

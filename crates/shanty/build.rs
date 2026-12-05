@@ -17,9 +17,14 @@ fn main() -> shipfitter::Result<()> {
     let page = Page { title: "Shanty user guide", ..Page::default() };
     // One copy is built into the program for Help, and one sits beside it for the packages.
     convert(&guide, &PathBuf::from(env::var("OUT_DIR")?).join("guide.html"), &page)?;
+    let credits = root.join("docs/credits.md");
+    println!("cargo:rerun-if-changed={}", credits.display());
+    let credits_page = Page { title: "Shanty credits", ..Page::default() };
+    convert(&credits, &PathBuf::from(env::var("OUT_DIR")?).join("credits.html"), &credits_page)?;
     let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
     if let Some(target) = target_profile_dir() {
         convert(&guide, &target.join("guide.html"), &page)?;
+        convert(&credits, &target.join("credits.html"), &credits_page)?;
         if windows {
             configure_file(&root.join("shanty.iss.in"), &target.join("shanty.iss"), &[])?;
         }

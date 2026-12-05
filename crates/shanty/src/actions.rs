@@ -160,6 +160,7 @@ actions! {
 
     Help = Help, "User &guide", "F1";
     OpenLogs = Help, "Open the settings and log &folder", "";
+    Credits = Help, "&Credits and licences", "";
     About = Help, "&About Shanty", "";
 }
 

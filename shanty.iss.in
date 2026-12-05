@@ -22,6 +22,8 @@ ArchitecturesInstallIn64BitMode=@ARCH_MODE@
 Source: "shanty.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "guide.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "credits.html"; DestDir: "{app}"; Flags: ignoreversion
+Source: "THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 ; Shanty needs the Microsoft Visual C++ runtime, which this installer does not add.
 

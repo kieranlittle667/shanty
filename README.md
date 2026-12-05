@@ -94,7 +94,7 @@ SHANTY_TEST_URL=http://127.0.0.1:4533 SHANTY_TEST_USER=tester SHANTY_TEST_PASSWO
 
 ## Libraries from accessware
 
-Much of the interface rests on [accessware](https://github.com/accessware)'s libraries: `quiet-list`, `live-region`, `wx-utils`, `key-chord`, `homeport`, `logkeeper`, `doorbell` and `shipfitter`.
+Much of the interface rests on [accessware](https://github.com/accessware)'s libraries: `quiet-list`, `live-region`, `wx-utils`, `key-chord`, `homeport`, `logkeeper`, `doorbell` and `shipfitter`. Everything Shanty is built on is named in [the credits](docs/credits.md), which are also under Help in the app.
 
 ## How this was made
 
@@ -108,4 +108,4 @@ Never put real server addresses, account names or passwords in code, tests, issu
 
 ## Licence
 
-[MIT](LICENSE). The libraries Shanty is built from have their own licences; `deny.toml` lists the licences allowed. The Symphonia audio decoders are under the MPL 2.0, and wxWidgets is under the [wxWindows Library Licence](https://wxwidgets.org/about/licence/). The packages don't yet include those libraries' licence texts, so add them before handing a package to anyone else.
+[MIT](LICENSE). The libraries Shanty is built from have their own licences; `deny.toml` lists the licences allowed. The Symphonia audio decoders are under the MPL 2.0, and wxWidgets is under the [wxWindows Library Licence](https://wxwidgets.org/about/licence/). Every package made by `cargo xtask release` carries those licence texts in `THIRD-PARTY-LICENSES.txt`.
