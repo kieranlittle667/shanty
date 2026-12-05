@@ -16,6 +16,7 @@ mod prefs;
 mod servers;
 mod tasks;
 mod text;
+mod update;
 mod views;
 
 use doorbell::Ring;
@@ -50,6 +51,7 @@ fn main() {
         window.state.borrow_mut().media = media;
         window.start_timer();
         media::apply_hotkeys(&window);
+        update::at_startup(&window);
         if let Some(door) = door {
             door.listen(|_| {
                 post_to_ui(|| {

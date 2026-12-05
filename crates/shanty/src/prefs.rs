@@ -56,6 +56,11 @@ pub fn settings(app: &Rc<App>) {
             current.global_hotkeys,
         ));
     }
+    // The fields above are fixed; this one's place depends on the system.
+    let updates_field = crate::update::available().then(|| {
+        fields.push(check("Check for &updates when Shanty starts", current.check_updates));
+        fields.len() - 1
+    });
     let Some(answers) = form(&app.frame, "Settings", fields) else {
         return;
     };
@@ -79,6 +84,9 @@ pub fn settings(app: &Rc<App>) {
         LOG_LEVELS.get(answers.chosen(10)).copied().unwrap_or("warn").clone_into(&mut settings.log_level);
         if cfg!(windows) {
             settings.global_hotkeys = answers.checked(11);
+        }
+        if let Some(field) = updates_field {
+            settings.check_updates = answers.checked(field);
         }
         logkeeper::set_level(log_level(&settings.log_level));
         state.player.queue_changed();

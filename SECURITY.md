@@ -30,7 +30,20 @@ Please report security problems privately: use **Report a vulnerability** on the
 
 ## Builds
 
-Release builds made with `cargo xtask release` use the dependency versions in `Cargo.lock` and remove the builder's folder names. On Windows they are built with Control Flow Guard and load system libraries only from the system folder. Nothing is code signed with a publisher's certificate.
+Release builds made with `cargo xtask release` use the dependency versions in `Cargo.lock` and remove the builder's folder names. On Windows they are built with Control Flow Guard and load system libraries only from the system folder.
+
+Nothing carries a certificate that other computers trust. The Mac app can be signed with a self-signed certificate, which keeps its identity the same between versions but doesn't satisfy Gatekeeper. It isn't notarised. The Windows files are not code signed.
+
+## Updates
+
+A build has updates only if it was given a releases repository and a public key (see [releasing](docs/releasing.md)). It then reads that repository's releases from GitHub, and installs a download only if its [Minisign](https://jedisct1.github.io/minisign/) signature matches the key built into the app. This covers the update itself, not your first download.
+
+Limits worth knowing:
+
+* Whoever has the secret key and its password can send code to every copy.
+* The signature covers a file's contents, not its version. Someone who controls the releases repository, without the key, could offer an older signed build as if it were newer.
+* Release notes are not signed.
+* Checking for updates tells GitHub your network address and the version you run. **Check for updates when Shanty starts** in Settings turns the automatic check off.
 
 Dependencies are checked for known vulnerabilities, licences and sources with `cargo deny check`.
 

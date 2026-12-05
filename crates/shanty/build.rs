@@ -1,10 +1,37 @@
-use std::{env, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 use shipfitter::{
     build::{configure_file, embed_commit_info, target_profile_dir},
     docs::{Page, convert},
     windows::VersionInfo,
 };
+
+/// The one line of a file in `update/` that isn't a comment, or nothing.
+fn update_setting(root: &Path, name: &str) -> shipfitter::Result<String> {
+    let path = root.join("update").join(name);
+    println!("cargo:rerun-if-changed={}", path.display());
+    let text = fs::read_to_string(&path)?;
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        // `untrusted comment:` is the first line of a minisign public key file.
+        .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with("untrusted comment:"));
+    let value = lines.next().unwrap_or_default().to_owned();
+    if lines.next().is_some() {
+        return Err(format!("{} holds more than one value", path.display()).into());
+    }
+    Ok(value)
+}
+
+fn is_repository(value: &str) -> bool {
+    let part = |text: &str| {
+        !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    value.split_once('/').is_some_and(|(owner, name)| part(owner) && part(name))
+}
 
 fn main() -> shipfitter::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
@@ -21,6 +48,13 @@ fn main() -> shipfitter::Result<()> {
     println!("cargo:rerun-if-changed={}", credits.display());
     let credits_page = Page { title: "Shanty credits", ..Page::default() };
     convert(&credits, &PathBuf::from(env::var("OUT_DIR")?).join("credits.html"), &credits_page)?;
+    let repository = update_setting(&root, "repository")?;
+    if !repository.is_empty() && !is_repository(&repository) {
+        return Err("update/repository must be owner/name".into());
+    }
+    println!("cargo:rustc-env=SHANTY_UPDATE_REPOSITORY={repository}");
+    println!("cargo:rustc-env=SHANTY_UPDATE_KEY={}", update_setting(&root, "minisign.pub")?);
+
     let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
     if let Some(target) = target_profile_dir() {
         convert(&guide, &target.join("guide.html"), &page)?;

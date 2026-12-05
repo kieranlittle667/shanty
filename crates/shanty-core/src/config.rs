@@ -59,6 +59,8 @@ pub struct Settings {
     pub speak_lyrics: bool,
     pub global_hotkeys: bool,
     pub confirm_delete: bool,
+    /// Look for a newer version when the program starts.
+    pub check_updates: bool,
     pub output_device: String,
     pub download_folder: String,
     pub seek_step_seconds: u32,
@@ -85,6 +87,7 @@ impl Default for Settings {
             speak_lyrics: false,
             global_hotkeys: false,
             confirm_delete: true,
+            check_updates: true,
             output_device: String::new(),
             download_folder: String::new(),
             seek_step_seconds: 10,

@@ -151,6 +151,7 @@ File, Settings (Ctrl+,):
 * **Announce each new song**.
 * **Speak synced lyrics as they are sung**.
 * **Ask before deleting**.
+* **Check for updates when Shanty starts**, shown only in copies that can update.
 * **Seek step** and **volume step**.
 * **Download folder**.
 * **Log detail**.
@@ -177,6 +178,14 @@ Hold Fn with F1, F2, F5 and F6 unless your keyboard is set to use them as ordina
 The key labelled Delete goes **back**, as Backspace does elsewhere. Use Command+Delete to delete or remove something.
 
 The Queue shortcut is Command+Shift+K. Quitting is Command+Q.
+
+## Updates
+
+**Help, Check for updates** looks for a newer version. If there is one, a window shows what's new and asks whether to install it. The download is checked against Shanty's signing key before anything is changed. On Windows and Linux, Shanty then closes, updates and starts again. On a Mac, it opens the disk image: quit Shanty and drag the new version over the old one.
+
+Copies built without a releases address say that they can't check.
+
+**Help, Credits and licences** names what Shanty is built from.
 
 ## Where your files are
 

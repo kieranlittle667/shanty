@@ -36,7 +36,8 @@ Press F1 in the app, or read the [user guide](docs/guide.md). [What is covered o
 * Certificates are checked against the operating system's trust store, with no way to switch checking off.
 * Requests that carry your sign-in don't follow redirects.
 * Text, file names and links from the server are treated as untrusted.
-* No telemetry. Shanty talks to your server, and to a radio station's address when you play one.
+* No telemetry. Shanty talks to your server, to a radio station's address when you play one, and, in builds with updates, to GitHub to look for a newer version (which you can turn off).
+* Updates are installed only if their Minisign signature matches the key built into the app. No releases are published yet, so current builds have updates switched off.
 
 See [SECURITY.md](SECURITY.md) for what this does and doesn't protect against.
 
@@ -73,7 +74,7 @@ This leaves a zip on Windows, an app bundle and disk image on macOS, or a `.tar.
 
 On Windows, `cargo xtask release --installer` also makes an installer. If Inno Setup isn't installed, shipfitter downloads it.
 
-The Mac app is signed without a certificate unless `MACOS_SIGN_IDENTITY` names one in your keychain. A copy downloaded from elsewhere will be stopped by Gatekeeper until you allow it in System Settings, Privacy & Security. Nothing here is notarised.
+The Mac app is signed without a certificate unless `MACOS_SIGN_IDENTITY` names one in your keychain; `scripts/mac-signing-setup.sh` makes a self-signed one. [Releasing](docs/releasing.md) covers signing and publishing updates. A copy downloaded from elsewhere will be stopped by Gatekeeper until you allow it in System Settings, Privacy & Security. Nothing here is notarised.
 
 ### Testing against a server
 

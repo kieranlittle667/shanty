@@ -166,6 +166,7 @@ pub fn run(app: &Rc<App>, action: Action) {
         A::Downloads => return cancel_downloads(app),
         A::Help => return crate::help::show_guide(app),
         A::OpenLogs => return crate::help::open_folder(app),
+        A::CheckUpdates => return crate::update::check_now(app),
         A::Credits => return crate::help::show_credits(app),
         A::About => return crate::help::about(app),
         A::Lyrics => return lyrics(app),

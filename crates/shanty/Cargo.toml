@@ -17,6 +17,7 @@ logkeeper = "0.1.0"
 quiet-list = "0.1.2"
 serde.workspace = true
 serde_json.workspace = true
+ship-shape = "0.6.1"
 shanty-api.workspace = true
 shanty-core.workspace = true
 tracing.workspace = true
@@ -32,6 +33,9 @@ souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] 
 
 [build-dependencies]
 shipfitter = { version = "0.2.6", features = ["docs", "windows-resources"] }
+
+[dev-dependencies]
+minisign = "0.10"
 
 [lints]
 workspace = true
