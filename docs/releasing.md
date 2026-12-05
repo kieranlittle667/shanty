@@ -1,12 +1,12 @@
 # Building and publishing releases
 
-This guide is for maintainers publishing signed Shanty releases. No releases have been published at the time of writing. For ordinary development builds, see [building and testing](building.md).
+This guide is for maintainers publishing signed Shanty releases. For ordinary development builds, see [building and testing](building.md).
 
 ## Initial setup
 
 ### Release repository
 
- The updater reads the releases of the repository named in `update/repository`, which is this one. It doesn't sign in, so nothing is found until the repository is public: until then **Check for updates** reports an error, and the check at startup says nothing. Before making it public, look through the history for anything that shouldn't be seen.
+The updater reads the releases of the repository named in `update/repository`, which is this one. It doesn't sign in, so the repository has to stay public.
 
 ### Update signing key
 

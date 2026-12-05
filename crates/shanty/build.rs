@@ -41,7 +41,8 @@ fn main() -> shipfitter::Result<()> {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?).join("../..");
     let guide = root.join("docs/guide.md");
     println!("cargo:rerun-if-changed={}", guide.display());
-    let page = Page { title: "Shanty user guide", ..Page::default() };
+    // The guide has its own list of contents, so none is generated.
+    let page = Page { title: "Shanty user guide", toc_depth: 0, ..Page::default() };
     // One copy is built into the program for Help, and one sits beside it for the packages.
     convert(&guide, &PathBuf::from(env::var("OUT_DIR")?).join("guide.html"), &page)?;
     let credits = root.join("docs/credits.md");
