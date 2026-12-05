@@ -41,6 +41,7 @@ A build has updates only if it was given a releases repository and a public key 
 Limits worth knowing:
 
 * Whoever has the secret key and its password can send code to every copy.
+* If the key is stored in GitHub for the release build, anyone who can change this repository's workflows, or take over an account that can, is able to use it.
 * The signature covers a file's contents, not its version. Someone who controls the releases repository, without the key, could offer an older signed build as if it were newer.
 * Release notes are not signed.
 * Checking for updates tells GitHub your network address and the version you run. **Check for updates when Shanty starts** in Settings turns the automatic check off.

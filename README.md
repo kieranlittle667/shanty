@@ -6,7 +6,7 @@ It is a native app written in Rust with [wxDragon](https://github.com/AllenDang/
 
 ## Where it stands
 
-This is version 0.1, and **it has not yet been tried with a screen reader by a person**. It was designed around one and its controls were checked through Windows UI Automation, which is not the same thing. Reports of what NVDA, JAWS, Narrator, VoiceOver or Orca actually say are the most useful thing you can send.
+This is version 0.1. It has had **only a short trial with NVDA on Windows**, which went well, and no trial with JAWS, Narrator, VoiceOver or Orca. Its controls were also checked through Windows UI Automation, which is not the same thing. Reports of what your screen reader actually says are the most useful thing you can send.
 
 | System | State |
 |---|---|
@@ -37,7 +37,7 @@ Press F1 in the app, or read the [user guide](docs/guide.md). [What is covered o
 * Requests that carry your sign-in don't follow redirects.
 * Text, file names and links from the server are treated as untrusted.
 * No telemetry. Shanty talks to your server, to a radio station's address when you play one, and, in builds with updates, to GitHub to look for a newer version (which you can turn off).
-* Updates are installed only if their Minisign signature matches the key built into the app. No releases are published yet, so current builds have updates switched off.
+* Updates are installed only if their Minisign signature matches the key built into the app. No releases are published yet, so there is nothing to update to.
 
 See [SECURITY.md](SECURITY.md) for what this does and doesn't protect against.
 
