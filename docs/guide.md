@@ -1,17 +1,43 @@
 # Shanty user guide
 
-Shanty plays music from a Navidrome server, or any other server that speaks the Subsonic or OpenSubsonic API. It's designed to be used with a screen reader and a keyboard. I've fully tested Shanty with NVDA on Windows. Testing on macOS is ongoing; JAWS, Narrator and Orca have not been confirmed.
+Shanty is an accessible music player for Navidrome and other Subsonic and OpenSubsonic servers.
 
-The shortcuts in this guide are the defaults. On macOS, use Command in place of Ctrl and Option in place of Alt unless stated otherwise. See [Using a Mac](#using-a-mac). You can also use the menus if a shortcut conflicts with your screen reader.
+## Contents
 
-## Connecting to your server
+- [Getting started](#getting-started)
+- [Server settings](#server-settings)
+- [Main window](#main-window)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Playing music](#playing-music)
+- [Queue](#queue)
+- [Playlists](#playlists)
+- [Library and item commands](#library-and-item-commands)
+- [Downloads and shares](#downloads-and-shares)
+- [Internet radio, podcasts and jukebox](#internet-radio-podcasts-and-jukebox)
+- [Server administration](#server-administration)
+- [Settings](#settings)
+- [Global shortcuts](#global-shortcuts)
+- [macOS notes](#macos-notes)
+- [Updates](#updates)
+- [Application files](#application-files)
+- [Troubleshooting](#troubleshooting)
+- [Reporting a problem](#reporting-a-problem)
 
-You'll need an existing Subsonic-compatible server and an account on it. Shanty is a client, not a music server.
+## Getting started
 
 1. Open Shanty.
-2. Press Ctrl+Shift+N (File > Servers).
-3. Choose **Sign in to a server**. If you've already added a server, choose **Add a server** first.
-4. Fill in the following fields, using Tab and Shift+Tab to move between them.
+2. Press Ctrl+Shift+N (Command+Shift+N on Mac) or open File > Servers.
+3. Choose **Sign in to a server** and enter your server address, username and password or API key.
+4. Confirm the dialog to connect.
+5. Press Ctrl+Shift+T to open Artists, choose an artist and press Enter. Choose an album and press Enter to view its songs.
+6. Select a song and press Enter to start playback, or press Ctrl+Enter on the album to play it directly.
+7. Press Ctrl+P to pause or resume, Ctrl+I to hear the current song, or Ctrl+Shift+K to open the queue.
+
+Use Tab and Shift+Tab to move between controls, F6 to move between panes, and Shift+F10 or the Item menu for commands available on the selected item.
+
+## Server settings
+
+Open File > Servers (Ctrl+Shift+N). Choose **Add a server** if you already have a server configured, then **Sign in to a server**. The fields are:
 
 * **Name for this server** is only for you. Leave it empty to use the host name.
 * **Address** is what you would type into a browser, such as `music.example.com`. Shanty adds `https://`. If your server is under a path, include it: `example.com/music`.
@@ -20,7 +46,7 @@ You'll need an existing Subsonic-compatible server and an account on it. Shanty 
 * **Password or API key**: enter the credential for the sign-in method you've selected. When editing an existing server, leave this blank to keep the saved credential unless the address or sign-in method has changed.
 * **Allow an unencrypted connection** permits plain `http` to another computer. Anyone on the network between you and the server can then read your sign-in and see what you play. An address on your own computer, such as `http://localhost:4533`, doesn't need it.
 
-5. Confirm the dialog. Shanty saves the profile and attempts to connect.
+Confirm the dialog to save the profile and connect.
 
 Your password or key is kept by the operating system: Windows Credential Manager, the macOS Keychain, or the Secret Service on Linux. It is not written to Shanty's settings.
 
@@ -28,9 +54,9 @@ You can add several servers. Press Ctrl+Shift+N, select a saved server, then cho
 
 For a new Navidrome installation with no users, choose **Set up a brand new Navidrome server** to create its administrator.
 
-## Getting around the main window
+## Main window
 
-You don't need to use a mouse. Tab and Shift+Tab move between controls. F6 cycles between the main panes. The main controls are:
+The main window contains:
 
 1. **Sections**: Queue, Artists, Albums, Playlists, Songs, Genres, Starred, Folders, Internet radio, Podcasts, Bookmarks, Shares, Now playing and Jukebox. Administrators also get Administration.
 2. **The list**: whatever is open in the chosen section.
@@ -41,91 +67,102 @@ The window title shows the current song, and messages also appear in the status 
 
 "Now playing" has two meanings. The lines under the list are what *you* are playing. The Now playing *section* shows what everyone on the server is listening to.
 
-## Browsing your library
+## Keyboard shortcuts
 
-| Key | What it does |
-|---|---|
-| Up, Down, Home, End, Page Up, Page Down | Move in a list |
-| Letters | Jump to a matching row |
-| Enter | Open an artist, album, playlist or folder, or play a song |
-| Backspace or Alt+Left | Go back |
-| Applications key or Shift+F10 | Menu of everything you can do with the row |
-| F5 | Fetch the list again |
-| Ctrl+Shift+L | Go to the list |
-| Ctrl+Shift+K, T, U, P | Queue, Artists, Albums, Playlists |
+These are the default shortcuts. Change them from File > Keyboard shortcuts. On Mac, use Command instead of Ctrl and Option instead of Alt unless noted. See [macOS notes](#macos-notes).
 
-Each section remembers where you were. Long lists are fetched 500 rows at a time; press Enter on **More results** at the end for the next 500.
+### Navigation
 
-To find and play an album, press Ctrl+Shift+T, select an artist and press Enter. Select an album and press Enter to browse its songs, or Ctrl+Enter to play the album directly. Press Alt+Left to go back. Use Ctrl+F to search instead.
+| Action | Windows / Linux | Mac |
+|---|---|---|
+| Move between controls | Tab / Shift+Tab | Tab / Shift+Tab |
+| Next pane | F6 | F6 |
+| Move in a list | Arrow keys, Home, End, Page Up, Page Down | Same |
+| Jump to a matching item | Type letters | Same |
+| Open selected item | Enter | Return |
+| Go back | Backspace / Alt+Left | Delete / Option+Left |
+| Item context menu | Applications key / Shift+F10 | Shift+F10 or Item menu |
+| Refresh | F5 | F5 |
+| Search | Ctrl+F | Command+F |
+| Focus the list | Ctrl+Shift+L | Command+Shift+L |
+| Queue | Ctrl+Shift+K | Command+Shift+K |
+| Artists | Ctrl+Shift+T | Command+Shift+T |
+| Albums | Ctrl+Shift+U | Command+Shift+U |
+| Playlists | Ctrl+Shift+P | Command+Shift+P |
+
+### Playback
+
+| Action | Windows / Linux | Mac |
+|---|---|---|
+| Play or pause | Space / Ctrl+P | Space / Command+P |
+| Stop | Ctrl+. | Command+. |
+| Previous song | Ctrl+Left | Command+Left |
+| Next song | Ctrl+Right | Command+Right |
+| Seek back | Ctrl+Shift+Left | Command+Shift+Left |
+| Seek forward | Ctrl+Shift+Right | Command+Shift+Right |
+| Go to time | Ctrl+J | Command+J |
+| Volume up / down | Ctrl+Up / Down | Command+Up / Down |
+| Mute | Ctrl+0 | Command+0 |
+| Shuffle | Ctrl+U | Command+U |
+| Repeat | Ctrl+R | Command+R |
+| Say what is playing | Ctrl+I | Command+I |
+| Say elapsed and remaining time | Ctrl+T | Command+T |
+| Lyrics | Ctrl+L | Command+L |
+| Bookmark current position | Ctrl+B | Command+B |
+
+### Item commands
+
+| Action | Windows / Linux | Mac |
+|---|---|---|
+| Play selected item | Ctrl+Enter | Command+Return |
+| Play next | Ctrl+Shift+Enter | Command+Shift+Return |
+| Add to queue | Ctrl+E | Command+E |
+| Add to playlist | Ctrl+Shift+A | Command+Shift+A |
+| Star or unstar | Ctrl+S | Command+S |
+| Rate 1–5 stars | Ctrl+1–5 | Command+1–5 |
+| Remove rating | Ctrl+Shift+0 | Command+Shift+0 |
+| Go to artist | Ctrl+Shift+R | Command+Shift+R |
+| Go to album | Ctrl+Shift+B | Command+Shift+B |
+| Similar songs | Ctrl+Shift+M | Command+Shift+M |
+| Add to jukebox | Ctrl+Shift+J | Command+Shift+J |
+| Download | Ctrl+Shift+D | Command+Shift+D |
+| Share | Ctrl+Shift+S | Command+Shift+S |
+| Copy link | Ctrl+Shift+C | Command+Shift+C |
+| Properties | Alt+Enter | Option+Return |
+| Information from the web | Ctrl+Shift+I | Command+Shift+I |
+| New item | Ctrl+N | Command+N |
+| Edit | F2 | F2 |
+| Delete or remove | Delete | Command+Delete |
+| Move up / down | Alt+Up / Down | Option+Up / Down |
+
+### Application commands
+
+| Action | Windows / Linux | Mac |
+|---|---|---|
+| Servers | Ctrl+Shift+N | Command+Shift+N |
+| Settings | Ctrl+, | Command+, |
+| User guide | F1 | F1 |
+| Exit | Ctrl+Q | Command+Q |
 
 ## Playing music
 
-Pressing Enter on a song plays it and queues the rest of the list after it. To play an album, artist, playlist or genre without opening it, use Ctrl+Enter.
+Press Enter on a song to play it and queue the remaining songs in the current list. Press Ctrl+Enter on an album, artist, genre or playlist to play it without opening it.
 
-| Key | What it does |
-|---|---|
-| Space | Play or pause (also Ctrl+P) |
-| Ctrl+. | Stop |
-| Ctrl+Left, Ctrl+Right | Previous or next song. Previous restarts the song if it is more than 3 seconds in |
-| Ctrl+Shift+Left, Ctrl+Shift+Right | Seek back or forward |
-| Ctrl+J | Go to a time, such as `1:30` |
-| Ctrl+Up, Ctrl+Down | Volume |
-| Ctrl+0 | Mute |
-| Ctrl+U | Shuffle |
-| Ctrl+R | Repeat: off, the queue, or the current song |
-| Ctrl+I | Say what is playing |
-| Ctrl+T | Say the time played and left |
-| Ctrl+L | Lyrics |
-| Ctrl+B | Bookmark this position |
+Previous song restarts the current song if more than three seconds have elapsed. Use Ctrl+J to enter a position such as `1:30`. Repeat cycles between off, the queue and the current song.
 
-Shanty supports gapless playback, media keys and the operating system's media controls. These features can behave differently depending on your platform and audio setup.
-
-Shanty plays MP3, AAC, ALAC, FLAC, Vorbis and PCM audio itself. Other formats, including Opus, are converted by the server to MP3 as they play. Your server needs to have transcoding available for that, which Navidrome does when FFmpeg is installed.
-
-### The queue
-
-| Key | What it does |
-|---|---|
-| Ctrl+E | Add the selected item to the end |
-| Ctrl+Shift+Enter | Play it next |
-| Delete | Remove the selected song from the queue |
-| Alt+Up, Alt+Down | Move it |
-
-The Playback menu can clear the queue or save it as a playlist.
-
-With **Keep the queue on the server** turned on, Shanty saves the queue and your place in it, and restores it when you connect. Press Space to carry on. **Fetch the queue saved on the server** picks up what another app saved.
+Shanty supports gapless playback and system media controls. MP3, AAC, ALAC, FLAC, Vorbis and PCM are decoded locally. Other formats, including Opus, require server-side transcoding to MP3.
 
 ### Sleep timer
 
-In the Playback menu. It pauses after 15 to 90 minutes, or at the end of the current song.
+Open Playback > Sleep timer and choose Off, 15, 30, 45, 60 or 90 minutes, or At the end of this song.
 
-## Working with songs, albums and other items
+## Queue
 
-| Key | What it does |
-|---|---|
-| Ctrl+S | Star or unstar |
-| Ctrl+1 to Ctrl+5 | Rate. Ctrl+Shift+0 removes the rating |
-| Ctrl+Shift+A | Add to a playlist |
-| Ctrl+Shift+R, Ctrl+Shift+B | Go to the artist or the album |
-| Ctrl+Shift+M | Similar songs |
-| Ctrl+Shift+J | Add to the jukebox |
-| Ctrl+Shift+D | Download |
-| Ctrl+Shift+S | Share, and copy the link |
-| Ctrl+Shift+C | Copy the link of a share, station or podcast |
-| Alt+Enter | Properties |
-| Ctrl+Shift+I | Biography or notes from the web |
-| Ctrl+N | New playlist, station, podcast or bookmark, depending on where you are |
-| F2 | Edit |
-| Delete | Delete or remove |
-| Ctrl+F | Search |
+- Press Ctrl+E on an item to add it to the end of the queue, or Ctrl+Shift+Enter to play it next.
+- Press Ctrl+Shift+K to open the queue. Select a song and use Delete to remove it or Alt+Up and Alt+Down to change its position.
+- Open Playback > Clear the queue to remove all queued songs, or Playback > Save the queue as a playlist to keep it as a playlist.
 
-Anyone who has a share's link can listen without signing in. Give shares an expiry date if that matters.
-
-The Item menu also has, where your server supports them: top songs by an artist, songs that sound similar, a sonic path from one song to another, which playlists hold a song, a file's tags, how a song would be streamed, saving cover art, changing pictures, and exporting a playlist as M3U.
-
-### Downloads
-
-Downloads go to a `Shanty` folder in your Downloads folder, unless you choose another in Settings. Existing files are never replaced. A file the server offers that isn't audio or video gets `.download` added to its name, so that it can't be run by accident. **Cancel downloads** is in the File menu.
+With **Keep the queue on the server** enabled, Shanty saves the queue and playback position and restores them on connection. Press Space to resume. Use Playback > Fetch the queue saved on the server to retrieve a queue saved by another client.
 
 ## Playlists
 
@@ -139,15 +176,33 @@ On Navidrome you can also make a **smart playlist** by entering rules as JSON wh
 
 The fields and operators are described in [Navidrome's documentation](https://www.navidrome.org/docs/usage/smartplaylists/). **Import a playlist file** in the Server menu takes M3U and Navidrome's `.nsp` files.
 
-## Managing your server
+## Library and item commands
+
+Use Ctrl+F to search, or choose a section to browse. Each section remembers its position. For long lists, select **More results** and press Enter to load the next 500 rows. Use Go > Albums by year to filter albums.
+
+The Item menu and context menu provide actions for the selected item. Depending on the item and server, these include starring, rating, similar songs, artist information, file tags, streaming information, playlist membership, cover art, uploading or removing pictures and refreshing metadata.
+
+## Downloads and shares
+
+Press Ctrl+Shift+D to download the selected item. Downloads go to the Shanty folder in your Downloads folder unless changed in Settings. Existing files are not overwritten. Non-audio and non-video files receive a .download extension. Use File > Cancel downloads to cancel.
+
+Press Ctrl+Shift+S to share an item and copy its link. Anyone with the link can listen without signing in; set an expiry date if required. In Shares, select a share and press Ctrl+Shift+C to copy its link.
+
+## Internet radio, podcasts and jukebox
+
+Open the relevant section. Ctrl+N creates a station or podcast subscription, F2 edits an item where available, and Delete removes it. Use the Item menu for available actions. HLS radio streams are not supported.
+
+Use Ctrl+Shift+J to send an item to the jukebox. The Server menu contains jukebox playback, shuffle, clear and volume commands, and podcast refresh. Jukebox audio plays through the server's speakers.
+
+Podcasts, chat and jukebox support depend on the server. Navidrome does not implement podcasts or chat, and jukebox must be enabled by its administrator.
+
+## Server administration
 
 The **Server** menu has server information, library scans, changing your password, and, for Navidrome, creating API keys, approving a Quick Connect code and linking ListenBrainz.
 
 **Quick Connect** lets another device sign in as you. Only approve a code you started yourself.
 
 Administrators on Navidrome get an **Administration** section for users, players, libraries, transcoding, plugins, missing files, tags and listening history. F2 edits, Ctrl+N creates, Delete removes, and Ctrl+F filters by name.
-
-Podcasts, chat and the jukebox depend on the server. Navidrome has no podcasts or chat, and its jukebox, which plays through the server's own speakers, is off unless the administrator turns it on. Shanty says so when you try one that isn't there.
 
 ## Settings
 
@@ -156,20 +211,20 @@ Open File > Settings (Ctrl+,). The available settings are:
 * **Highest bit rate**: have the server convert to MP3 to save data.
 * **Even out loudness with ReplayGain**, by song or by album. This needs ReplayGain tags in your files.
 * **Scrobble**: record what you listen to.
-* **Keep the queue on the server**.
-* **Announce each new song**.
-* **Speak synced lyrics as they are sung**.
-* **Ask before deleting**.
+* **Keep the queue on the server**: save and restore the queue and playback position. On by default.
+* **Announce each new song**: speak track changes. Off by default.
+* **Speak synced lyrics as they are sung**: announce timed lyrics during playback.
+* **Ask before deleting**: request confirmation before deletion.
 * **Check for updates when Shanty starts**, shown only in copies that can update.
 * **Seek step in seconds**: defaults to 10 seconds; valid values are 1–600.
 * **Volume step in percent**: defaults to 5%; valid values are 1–50.
-* **Download folder**.
+* **Download folder**: leave blank to use the Shanty folder in Downloads.
 * **Log detail**: Off, Errors, Warnings, Information or Debugging.
 * **Use keyboard shortcuts from any program**: Windows only; enables the global shortcuts described below.
 
 **Sound output**, also in the File menu, chooses which device plays.
 
-## Keyboard shortcuts
+## Global shortcuts
 
 Open File > Keyboard shortcuts. The In Shanty tab lets you change menu command shortcuts. The menus show the shortcuts currently assigned.
 
@@ -182,7 +237,7 @@ On Windows there is a second tab, **From any program**, for shortcuts that work 
 | Ctrl+Alt+Shift+Up, Down | Volume |
 | Ctrl+Alt+Shift+I | Say what is playing |
 
-## Using a Mac
+## macOS notes
 
 Testing on macOS is ongoing. Use the menus if a keyboard shortcut does not work as expected.
 
@@ -200,7 +255,7 @@ Copies built without a releases address say that they can't check.
 
 **Help, Credits and licences** names what Shanty is built from.
 
-## Where your files are
+## Application files
 
 | How you run it | Settings and log folder |
 |---|---|
