@@ -15,6 +15,22 @@ I've tested Shanty with NVDA on Windows and VoiceOver on macOS.
 
 Some features depend on your server. See [server API support](docs/api.md).
 
+## Screenshots
+
+These show Shanty on Windows with a made-up music library.
+
+### Browsing albums
+
+![Shanty's main window. On the left is a list of sections with Albums selected. On the right are four albums, each with its artist, year and number of songs. Below are the Now playing list, which says nothing is playing, and the Previous song, Play and Next song buttons.](docs/images/albums.png)
+
+### Playing a song
+
+![The six songs of an album, each with its number, title, artist, album and length. The second song, Lantern on the Quay, is playing. The Now playing list gives its title, artist and album, then says shuffle is off, repeat is off and the volume is 40.](docs/images/now-playing.png)
+
+### Changing keyboard shortcuts
+
+![The keyboard shortcuts window, with tabs for shortcuts in Shanty and from any program. A list pairs each command with its keys, such as Play or pause with Control P and Next song with Control Right. Below are buttons to set, clear or reset shortcuts.](docs/images/keyboard-shortcuts.png)
+
 ## Download and use
 
 - [Releases](https://github.com/kieranlittle667/shanty/releases)
