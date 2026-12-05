@@ -1,12 +1,16 @@
-# Releasing
+# Building and publishing releases
 
-How to publish a version that installed copies of Shanty will update to. Nothing has been published yet.
+This guide is for maintainers publishing signed Shanty releases. No releases have been published at the time of writing. For ordinary development builds, see [building and testing](building.md).
 
-## Once
+## Initial setup
 
-**Where releases go.** The updater reads the releases of the repository named in `update/repository`, which is this one. It doesn't sign in, so nothing is found until the repository is public: until then **Check for updates** reports an error, and the check at startup says nothing. Before making it public, look through the history for anything that shouldn't be seen.
+### Release repository
 
-**Make the signing key**, with [Minisign](https://jedisct1.github.io/minisign/) (`brew install minisign`):
+ The updater reads the releases of the repository named in `update/repository`, which is this one. It doesn't sign in, so nothing is found until the repository is public: until then **Check for updates** reports an error, and the check at startup says nothing. Before making it public, look through the history for anything that shouldn't be seen.
+
+### Update signing key
+
+Generate a key with [Minisign](https://jedisct1.github.io/minisign/) (`brew install minisign`):
 
 ```sh
 mkdir -p ~/.minisign
@@ -17,15 +21,17 @@ Choose a strong password. Put the second line of `shanty.pub` in `update/minisig
 
 Whoever has the secret key and its password can send code to every copy of Shanty. Never put it in the repository, and keep a backup somewhere safe: if it is lost, installed copies can't be updated and people must download a new one by hand.
 
-**On a Mac, make a signing certificate**:
+### macOS signing certificate
+
+To create a local signing certificate:
 
 ```sh
 sh scripts/mac-signing-setup.sh
 ```
 
-## Building on GitHub
+## Building with GitHub Actions
 
-The **Release build** workflow does all of the steps under "Each release" except the first and the publishing, so no Mac is needed. It reads four secrets. Setting them copies your signing keys to GitHub: anyone who can change the workflows, or take over an account that can, could sign with them. Leave out the `MINISIGN` pair to keep the update key to yourself and sign with `scripts/sign-release.sh`.
+The **Release build** workflow does all of the steps under "Release checklist" except the first and the publishing, so no Mac is needed. It reads four secrets. Setting them copies your signing keys to GitHub: anyone who can change the workflows, or take over an account that can, could sign with them. Leave out the `MINISIGN` pair to keep the update key to yourself and sign with `scripts/sign-release.sh`.
 
 Run these in Terminal on the Mac that has the keys. If `gh auth status` says you aren't signed in, run `gh auth login` first.
 
@@ -55,9 +61,9 @@ gh workflow run release.yml --repo kieranlittle667/shanty -f draft=true
 
 With `draft`, the signed files are attached to a draft release for the version in `Cargo.toml`, which you check and publish yourself. Without it they are only downloadable from the workflow run, for 14 days. While the repository is private these runs use your Actions minutes, and macOS minutes count ten times.
 
-This workflow has not been run yet.
+Check the workflow result and generated artifacts before publishing.
 
-## Each release
+## Release checklist
 
 1. Raise `version` in the root `Cargo.toml`, run `cargo build` to update `Cargo.lock`, and commit.
 2. Build on each system:
@@ -88,4 +94,4 @@ A build for Apple's notarisation would need a Developer ID certificate, which th
 | macOS | The disk image opens; you quit Shanty and drag the new app over the old one. Replacing it automatically needs an Apple developer certificate |
 | Linux | The archive is unpacked over the program's folder and Shanty restarts |
 
-None of these has been run end to end, because nothing has been published. Try an update from one version to the next on each system before relying on it.
+End-to-end updating has not been confirmed. Test an upgrade between versions on each supported platform before relying on automatic updates.
