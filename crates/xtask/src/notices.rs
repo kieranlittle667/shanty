@@ -10,7 +10,8 @@ use std::{
 use serde_json::Value;
 use shipfitter::Result;
 
-/// The licences of wxWidgets and the libraries inside it, relative to its source folder. The first two must be there.
+/// The licences of wxWidgets and the libraries inside it, as paths in its source. Copies are kept in
+/// `licences/wxwidgets`, because a cached build may no longer have the source.
 const WX_FILES: &[&str] = &[
     "docs/licence.txt",
     "docs/lgpl.txt",
@@ -123,7 +124,7 @@ fn rule(title: &str) -> String {
     format!("\n\n{}\n{title}\n{}\n\n", "=".repeat(78), "=".repeat(78))
 }
 
-/// Writes the notices for the program to `output`. `wx` is the wxWidgets source folder the build used.
+/// Writes the notices for the program to `output`. `wx` is where the build keeps the wxWidgets source.
 pub fn write(root: &Path, wx: &Path, output: &Path) -> Result<()> {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let metadata = output_of(
@@ -166,16 +167,16 @@ pub fn write(root: &Path, wx: &Path, output: &Path) -> Result<()> {
         text.push_str(&licence_text);
     }
 
-    for (index, file) in WX_FILES.iter().enumerate() {
-        let path = wx.join(file);
-        if !path.is_file() {
-            if index < 2 {
-                return Err(format!("the wxWidgets licence isn't at {}", path.display()).into());
-            }
-            continue;
+    for file in WX_FILES {
+        let read = |path: &Path| -> Result<String> { Ok(normalised(&String::from_utf8_lossy(&fs::read(path)?))) };
+        let kept = read(&root.join("licences/wxwidgets").join(file))?;
+        // Catches a copy left behind by a newer wxWidgets.
+        let used = wx.join(file);
+        if used.is_file() && read(&used)? != kept {
+            return Err(format!("licences/wxwidgets/{file} no longer matches {}", used.display()).into());
         }
         text.push_str(&rule(&format!("wxWidgets: {file}")));
-        text.push_str(&normalised(&String::from_utf8_lossy(&fs::read(path)?)));
+        text.push_str(&kept);
     }
     text.push('\n');
     fs::write(output, text)?;
