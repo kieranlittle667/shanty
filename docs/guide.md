@@ -239,7 +239,7 @@ On Windows there is a second tab, **From any program**, for shortcuts that work 
 
 ## macOS notes
 
-Testing on macOS is ongoing. Use the menus if a keyboard shortcut does not work as expected.
+Shanty has been tested with VoiceOver on macOS. Use the menus if a keyboard shortcut does not work as expected.
 
 Hold Fn with F1, F2, F5 and F6 unless your keyboard is set to use them as ordinary function keys.
 
