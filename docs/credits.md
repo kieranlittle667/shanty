@@ -1,6 +1,6 @@
 # Credits
 
-Shanty stands on other people's work. Thank you to all of them.
+Shanty uses a number of open-source libraries. Thanks to everyone who's contributed to them, particularly the developers working on accessible desktop applications.
 
 The full licence texts of everything built into the program are in `THIRD-PARTY-LICENSES.txt`, which comes with every package.
 
@@ -42,6 +42,6 @@ This software is based in part on the work of the Independent JPEG Group.
 
 Shanty talks to [Navidrome](https://www.navidrome.org/) and other [OpenSubsonic](https://opensubsonic.netlify.app/) servers. It contains none of their code.
 
-## How it was written
+## Development and documentation
 
-With substantial help from an AI model: Anthropic's Claude, through Claude Code.
+Shanty was co-authored by Kieran Little and Anthropic's Claude Sonnet 5.5, using Claude Code. The documentation was rewritten with help from OpenAI's GPT-6.2.
