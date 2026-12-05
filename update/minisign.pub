@@ -1,2 +1,3 @@
 # The public half of the key that signs updates: the second line of the .pub file minisign writes.
 # Never put the secret key here. Leave it empty and the app is built without updates.
+RWQm1S3puNdDOWcbOWftzh5Bx2hBl9QngHVQVjbd7el9boGMtyQkrDjR
