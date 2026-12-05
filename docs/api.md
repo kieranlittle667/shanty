@@ -1,10 +1,10 @@
-# What Shanty covers of the server APIs
+# Server API support
 
 ## Subsonic and OpenSubsonic
 
-`shanty-api` has a method for each endpoint in the OpenSubsonic documentation, including the ones Navidrome doesn't implement, so that other servers work. It uses form posts where the server offers `formPost`, and API keys where you choose them.
+The `shanty-api` crate implements OpenSubsonic endpoints, including features that Navidrome doesn't provide. Having an API method does not mean a feature is supported by every server. It uses form posts where the server offers `formPost`, and API keys where you choose them.
 
-Most are reachable from the app. These are in the library only, because a newer endpoint does the same job or the app has no use for them:
+Most features are available in the desktop app. The following endpoints are not directly exposed in the interface:
 
 | Endpoint | Why the app doesn't call it |
 |---|---|
@@ -16,7 +16,7 @@ Most are reachable from the app. These are in the library only, because a newer 
 
 ## Navidrome's own API
 
-For what Subsonic can't do, Shanty uses Navidrome's `/api` and `/auth`, which Navidrome doesn't document as a stable interface. It needs a password sign-in; an API key can't use it.
+For features not available through Subsonic, Shanty uses Navidrome's `/api` and `/auth`, which are not documented as a stable public interface and may change between server versions. It needs a password sign-in; an API key can't use it.
 
 The app uses it for administration (users and their libraries, players and API keys, libraries, transcoding, plugins, missing files, tags, listening history, configuration), smart playlists, M3U import and export, moving songs within a playlist, uploading pictures, refreshing metadata, file tags, which playlists hold a song, Quick Connect, ListenBrainz and Last.fm links, creating the first administrator, and live library scan events.
 
@@ -31,4 +31,10 @@ The library also has calls for Navidrome's own queue, adding to and removing fro
 
 ## Testing
 
-Navidrome 0.65.0 is the only server tried. Podcasts, chat, the jukebox and Subsonic user management are written from the specification and have not been run against a server that supports them, so expect rough edges.
+Navidrome 0.65.0 is the only server tried. Podcasts, chat, the jukebox and Subsonic user management are written from the specification and have not been run against a server that supports them, so compatibility is not confirmed. Please include your server version when reporting problems.
+
+## Further reading
+
+- [OpenSubsonic specification](https://opensubsonic.netlify.app/)
+- [Navidrome documentation](https://www.navidrome.org/docs/)
+- [User guide](guide.md)
