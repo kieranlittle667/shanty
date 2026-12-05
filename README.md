@@ -33,7 +33,7 @@ If no release is available, you can [build Shanty from source](docs/building.md)
 
 ## Credits and licence
 
-Shanty was co-authored by Kieran Little and Claude Sonnet 5.5. Documentation was written with help from GPT-6.2.
+Shanty was co-authored with Claude Sonnet 5.5. Documentation was written with help from GPT-6.2.
 
 Thanks to the developers of the libraries used by Shanty. See [credits](docs/credits.md).
 
