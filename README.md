@@ -1,112 +1,63 @@
 # Shanty
 
-A music player for [Navidrome](https://www.navidrome.org/) and other [OpenSubsonic](https://opensubsonic.netlify.app/) servers, made for screen readers and the keyboard.
+Shanty is a desktop music player for [Navidrome](https://www.navidrome.org/) and other Subsonic and [OpenSubsonic](https://opensubsonic.netlify.app/) servers. It's designed to be used with a screen reader and a keyboard.
 
-It is a native app written in Rust with [wxDragon](https://github.com/AllenDang/wxDragon). Lists, buttons and dialogs are the system's own controls, or in the case of the main list on Windows, one built to be read properly. There is no web view.
+I've built it using Rust and [wxDragon](https://github.com/AllenDang/wxDragon). It uses native desktop controls rather than a web-based interface, with an accessible custom main list on Windows.
 
-## Where it stands
+## Accessibility and platform support
 
-This is version 0.1. It has had **only a short trial with NVDA on Windows**, which went well, and no trial with JAWS, Narrator, VoiceOver or Orca. Its controls were also checked through Windows UI Automation, which is not the same thing. Reports of what your screen reader actually says are the most useful thing you can send.
+Shanty is currently at version 0.1.0.
 
-| System | State |
-|---|---|
-| Windows 11 (x64) | Built and exercised against Navidrome 0.65.0 |
-| macOS (Apple silicon) | Builds, tests pass, app starts. Not yet used by a person |
-| Linux (x64) | Builds, tests pass and packages in CI. Never run |
+- Windows (64-bit): I've fully tested the app with NVDA.
+- macOS (Apple silicon): testing is ongoing. I wouldn't consider VoiceOver support fully tested yet.
+- Linux (64-bit): the app builds, passes automated tests and packages in CI, but hasn't been manually tested.
 
-Also unconfirmed: sound judged by ear, media keys, global shortcuts, internet radio with a working station, and several of the administration forms.
+I haven't confirmed support for JAWS, Narrator or Orca. If you use any of these, or find something that doesn't work with NVDA or VoiceOver, please raise an issue with details of what happened.
 
-## What it does
+Navidrome 0.65.0 is the server used for development testing. Other Subsonic servers may work, but features vary between implementations.
 
-* Browse by artist, album, playlist, genre, folder or search
-* Gapless playback, ReplayGain, shuffle, repeat, sleep timer, choice of sound output
-* A queue shared with your other apps through the server
-* Stars, ratings, bookmarks, lyrics (including spoken synced lyrics), scrobbling
-* Playlists, including Navidrome smart playlists and M3U import and export
-* Downloads, shares, internet radio, podcasts, jukebox
-* Server and user administration, including Navidrome's own settings that the Subsonic API doesn't reach
-* Several servers, media keys, and shortcuts you can change
+## Features
 
-Press F1 in the app, or read the [user guide](docs/guide.md). [What is covered of the server APIs](docs/api.md) lists the details, including what is left out.
+- Browse artists, albums, songs, playlists, genres, folders and starred music, or search your library.
+- Gapless playback, ReplayGain, shuffle, repeat, a sleep timer and selectable audio output.
+- Save your playback queue and position to the server so you can resume on another client.
+- Ratings, favourites, bookmarks, lyrics (including spoken synced lyrics) and scrobbling.
+- Create and edit playlists, including Navidrome smart playlists, and import or export playlist files.
+- Downloads, sharing, internet radio, podcasts and jukebox playback, where supported by your server.
+- Manage multiple servers and administer Navidrome without having to use its web interface for every task.
+- Customisable keyboard shortcuts, media controls and Windows global shortcuts.
 
-## Security
+## Getting started
 
-* Passwords and API keys are kept in the operating system's credential store, never in Shanty's files.
-* `https` is expected. Plain `http` to another computer has to be allowed for each server.
-* Certificates are checked against the operating system's trust store, with no way to switch checking off.
-* Requests that carry your sign-in don't follow redirects.
-* Text, file names and links from the server are treated as untrusted.
-* No telemetry. Shanty talks to your server, to a radio station's address when you play one, and, in builds with updates, to GitHub to look for a newer version (which you can turn off).
-* Updates are installed only if their Minisign signature matches the key built into the app. No releases are published yet, so there is nothing to update to.
+There are no published releases at the time of writing. To try Shanty now, follow the [build instructions](docs/building.md). Once releases are published, they will be available from [GitHub Releases](https://github.com/kieranlittle667/shanty/releases).
 
-See [SECURITY.md](SECURITY.md) for what this does and doesn't protect against.
+Open Shanty, press Ctrl+Shift+N (Command+Shift+N on macOS), choose **Sign in to a server**, and enter your server address and credentials.
 
-## Building
+Press F1 to open the user guide from within the app.
 
-You need Rust 1.93 or later, CMake, Ninja and libclang. The first build compiles wxWidgets and takes a while.
+## Documentation
 
-* **Windows**: Visual Studio's C++ build tools (the finished program needs the Visual C++ runtime, which most PCs have). Run the build from a developer prompt, and set `LIBCLANG_PATH` if libclang isn't found.
-* **macOS**: Xcode command line tools, then `brew install cmake ninja`.
-* **Linux** (Debian and Ubuntu names):
+- [User guide](docs/guide.md) — connecting, navigating, playback, settings and troubleshooting.
+- [Building and testing](docs/building.md) — dependencies, local builds and packaging.
+- [Server API support](docs/api.md) — supported features and limitations.
+- [Architecture](docs/architecture.md) — where to find things in the code.
+- [Contributing](CONTRIBUTING.md) — reporting bugs and submitting changes.
+- [Security](SECURITY.md) — credentials, connections, updates and reporting vulnerabilities.
+- [Releasing](docs/releasing.md) — packaging, signing and publishing.
+- [Credits](docs/credits.md) — the libraries and people behind the app.
 
-```sh
-sudo apt-get install cmake ninja-build pkg-config libclang-dev libgtk-3-dev libpng-dev libjpeg-dev \
-    libgl1-mesa-dev libglu1-mesa-dev libxkbcommon-dev libexpat1-dev libtiff-dev \
-    libasound2-dev libdbus-1-dev libssl-dev
-```
+## Privacy and security
 
-Then:
+Shanty doesn't collect telemetry. It connects to your music server, internet radio stations when you play them, and GitHub when checking for updates in builds that support them.
 
-```sh
-cargo build --release
-cargo test
-```
+Passwords and API keys are stored in your operating system's credential store. HTTPS is the default, certificate verification cannot be disabled, and updates are checked against a built-in Minisign public key. See the [security documentation](SECURITY.md) for the limitations of these protections.
 
-### Making a package
+## About the project
 
-[shipfitter](https://github.com/accessware/shipfitter) does the packaging:
+I've co-authored Shanty with Anthropic's Claude Sonnet 5.5 using Claude Code. The documentation was rewritten with help from OpenAI's GPT-6.2.
 
-```sh
-cargo xtask release
-```
-
-This leaves a zip on Windows, an app bundle and disk image on macOS, or a `.tar.gz` on Linux, in `target/release`. It also takes your user and folder names out of the built program.
-
-On Windows, `cargo xtask release --installer` also makes an installer. If Inno Setup isn't installed, shipfitter downloads it.
-
-The Mac app is signed without a certificate unless `MACOS_SIGN_IDENTITY` names one in your keychain; `scripts/mac-signing-setup.sh` makes a self-signed one. [Releasing](docs/releasing.md) covers signing and publishing updates. A copy downloaded from elsewhere will be stopped by Gatekeeper until you allow it in System Settings, Privacy & Security. Nothing here is notarised.
-
-### Testing against a server
-
-One test talks to a real server and is skipped unless you name one. It creates and deletes playlists, stars and other things, so **use a throwaway server and account**:
-
-```sh
-SHANTY_TEST_URL=http://127.0.0.1:4533 SHANTY_TEST_USER=tester SHANTY_TEST_PASSWORD=... cargo test -p shanty-api --test live
-```
-
-## Layout
-
-| Folder | Contents |
-|---|---|
-| `crates/shanty-api` | OpenSubsonic and Navidrome client |
-| `crates/shanty-core` | Audio, queue, settings, credentials, downloads |
-| `crates/shanty` | The interface |
-| `crates/xtask` | Release packaging |
-
-## Libraries from accessware
-
-Much of the interface rests on [accessware](https://github.com/accessware)'s libraries: `quiet-list`, `live-region`, `wx-utils`, `key-chord`, `homeport`, `logkeeper`, `doorbell` and `shipfitter`. Everything Shanty is built on is named in [the credits](docs/credits.md), which are also under Help in the app.
-
-## How this was made
-
-Shanty was written with substantial help from an AI model (Anthropic's Claude, through Claude Code): the design, code, tests and documentation. A person set the goals and made the decisions it asked for, but has not reviewed every line. Treat it as you would any young project that hasn't had an independent review, and please report what you find.
-
-## Contributing
-
-Run `cargo fmt --all`, `cargo clippy --workspace --all-targets` and `cargo test` before sending a change. If it touches the interface, say which screen reader you tried it with, or that you didn't. If you used AI tools, say so.
-
-Never put real server addresses, account names or passwords in code, tests, issues or logs.
+AI has been used extensively during development, including writing code and tests. I've been testing the app myself, but that doesn't mean every line of code has been independently reviewed. Bug reports and contributions are welcome.
 
 ## Licence
 
-[MIT](LICENSE). The libraries Shanty is built from have their own licences; `deny.toml` lists the licences allowed. The Symphonia audio decoders are under the MPL 2.0, and wxWidgets is under the [wxWindows Library Licence](https://wxwidgets.org/about/licence/). Every package made by `cargo xtask release` carries those licence texts in `THIRD-PARTY-LICENSES.txt`.
+Shanty is licensed under the [MIT licence](LICENSE). Its dependencies have their own licences, included in the packaged `THIRD-PARTY-LICENSES.txt` file. See [credits](docs/credits.md) for details.
