@@ -2,7 +2,7 @@
 
 Shanty is an accessible music player for [Navidrome](https://www.navidrome.org/) and other Subsonic and OpenSubsonic servers. It runs on Windows, macOS and Linux and is written in Rust using [wxDragon](https://github.com/AllenDang/wxDragon).
 
-Shanty has been fully tested with NVDA on Windows. Testing on macOS is ongoing.
+I've tested Shanty with NVDA on Windows and VoiceOver on macOS.
 
 ## Features
 
