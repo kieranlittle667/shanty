@@ -116,8 +116,9 @@ mod tests {
         };
         let fetch = |served: &[u8], signature: String, name: &str| {
             let address = serve(served.to_vec(), signature);
-            // An installer lands in the temporary folder, not beside the test program.
-            let config = config_for("owner/name", &ours.pk.to_base64()).with_install_kind(InstallKind::Installer);
+            // The portable kind works on every system. On Windows and Linux it downloads beside the
+            // test program; on Linux the other kind needs the program to be an AppImage.
+            let config = config_for("owner/name", &ours.pk.to_base64()).with_install_kind(InstallKind::Portable);
             let name = format!("shanty-test-{}-{name}", std::process::id());
             download_update_file(
                 &config,
