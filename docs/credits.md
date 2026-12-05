@@ -44,4 +44,4 @@ Shanty talks to [Navidrome](https://www.navidrome.org/) and other [OpenSubsonic]
 
 ## Development and documentation
 
-Shanty was co-authored by Kieran Little and Anthropic's Claude Sonnet 5.5, using Claude Code. The documentation was rewritten with help from OpenAI's GPT-6.2.
+Shanty was co-authored by kieranlittle667 and Anthropic's Claude Sonnet 5.5, using Claude Code. The documentation was rewritten with help from OpenAI's GPT-6.2.
