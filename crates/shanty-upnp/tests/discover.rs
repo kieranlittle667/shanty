@@ -10,6 +10,13 @@ fn lists_the_players_on_this_network() {
     let players = shanty_upnp::discover(Duration::from_secs(5));
     println!("{} player(s)", players.len());
     for player in &players {
-        println!("  {} at {} (volume {:?})", player.name, player.address, player.volume());
+        println!(
+            "  {} at {}: {:?}, volume {:?}, {:?}",
+            player.name,
+            player.address,
+            player.state(),
+            player.volume(),
+            player.position().map(|p| (p.position_ms, p.duration_ms))
+        );
     }
 }

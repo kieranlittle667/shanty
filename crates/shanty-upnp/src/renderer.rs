@@ -152,7 +152,12 @@ impl Renderer {
         };
         let transport = find(":AVTransport:")?.ok_or_else(|| Error::Invalid("it can't play audio sent to it".into()))?;
         let rendering = find(":RenderingControl:")?;
-        let name = top("friendlyName").filter(|n| !n.is_empty()).unwrap_or_else(|| address.to_string());
+        // Sonos gives the room a speaker is in separately, and a friendly name that is mostly its
+        // address and serial number.
+        let name = top("roomName")
+            .or_else(|| top("friendlyName"))
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| address.to_string());
         let id = top("UDN").unwrap_or_else(|| address.to_string());
         Ok(Self { name, id, address, transport, rendering, agent })
     }

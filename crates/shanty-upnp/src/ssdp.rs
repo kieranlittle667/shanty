@@ -1,7 +1,7 @@
 //! Finding players: a multicast search, then each answer's description.
 
 use std::{
-    net::{SocketAddr, UdpSocket},
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     thread,
     time::{Duration, Instant},
 };
@@ -14,9 +14,42 @@ const MAX_PLAYERS: usize = 64;
 /// The address searches go to.
 const GROUP: ([u8; 4], u16) = ([239, 255, 255, 250], 1900);
 
+/// The addresses of this computer on home or office networks. A search is sent from each, since
+/// one sent from no address in particular leaves by whichever network the system prefers, which
+/// may be a virtual one or a VPN.
+fn own_addresses() -> Vec<Ipv4Addr> {
+    let mut found: Vec<Ipv4Addr> = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|interface| match interface.ip() {
+            IpAddr::V4(a) if !a.is_loopback() && (a.is_private() || a.is_link_local()) => Some(a),
+            _ => None,
+        })
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
 /// Where players say their description is, from answers that came from the local network.
 fn locations(wait: Duration) -> Vec<Url> {
-    let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else {
+    let addresses = own_addresses();
+    let searches: Vec<_> = if addresses.is_empty() {
+        vec![thread::spawn(move || search_from(Ipv4Addr::UNSPECIFIED, wait))]
+    } else {
+        addresses.into_iter().map(|a| thread::spawn(move || search_from(a, wait))).collect()
+    };
+    let mut found: Vec<Url> = Vec::new();
+    for url in searches.into_iter().filter_map(|t| t.join().ok()).flatten() {
+        if !found.contains(&url) && found.len() < MAX_PLAYERS {
+            found.push(url);
+        }
+    }
+    found
+}
+
+fn search_from(own: Ipv4Addr, wait: Duration) -> Vec<Url> {
+    let Ok(socket) = UdpSocket::bind(SocketAddr::from((own, 0))) else {
         return Vec::new();
     };
     let _ = socket.set_multicast_ttl_v4(2);
