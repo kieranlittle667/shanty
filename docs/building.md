@@ -44,7 +44,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-CI runs the Linux build, tests, packaging and dependency audit for pull requests. Windows and macOS jobs are available through manual workflow dispatch. Automated tests do not replace testing with a screen reader or listening to the audio output.
+CI runs the build, tests, packaging and dependency audit on Linux, Windows and macOS for every pull request and push to `main`, so you don't need a machine of each kind. Automated tests do not replace testing with a screen reader or listening to the audio output.
 
 ### Live server tests
 
