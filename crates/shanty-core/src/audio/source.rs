@@ -1,6 +1,7 @@
 //! One song as the output device sees it: samples decoded ahead on a thread of their own.
 
 use std::{
+    f32::consts::FRAC_PI_2,
     num::NonZero,
     sync::{
         Arc, Mutex, PoisonError,
@@ -35,6 +36,9 @@ struct Shared {
     base_ms: AtomicU64,
     played_us: AtomicU64,
     failure: Mutex<Option<String>>,
+    /// Lengths of the fades into and out of this song, for crossfading. Zero is none.
+    fade_in_ms: AtomicU64,
+    fade_out_ms: AtomicU64,
     download: Mutex<Option<buffer::Control>>,
 }
 
@@ -52,6 +56,16 @@ impl Handle {
         if let Some(download) = &*lock(&self.0.download) {
             download.cancel();
         }
+    }
+
+    /// Rises from silence over this long, from when the song is first heard.
+    pub fn fade_in(&self, ms: u64) {
+        self.0.fade_in_ms.store(ms, Ordering::Release);
+    }
+
+    /// Falls to silence over this long, from now.
+    pub fn fade_out(&self, ms: u64) {
+        self.0.fade_out_ms.store(ms, Ordering::Release);
     }
 
     pub fn seek(&self, position_ms: u64) {
@@ -105,6 +119,12 @@ pub struct Source {
     silence: bool,
     ended: bool,
     frame_us_remainder: u64,
+    /// Frames of the song played, which the fades are measured in.
+    frames: u64,
+    /// The fade's effect on the volume now.
+    envelope: f32,
+    /// The frame a fade out began at, and how long it lasts.
+    fading_out: Option<(u64, u64)>,
 }
 
 pub fn new(open: Opener, offset_seconds: u64, seek_ms: u64, gain: f32, live: bool) -> (Source, Handle) {
@@ -138,6 +158,9 @@ pub fn new(open: Opener, offset_seconds: u64, seek_ms: u64, gain: f32, live: boo
         silence: true,
         ended: false,
         frame_us_remainder: 0,
+        frames: 0,
+        envelope: 1.0,
+        fading_out: None,
     };
     source.gap();
     (source, Handle(shared))
@@ -234,6 +257,28 @@ impl Source {
         self.silence = true;
     }
 
+    /// How loud this frame is to be, in an equal-power curve so two songs fading across each other
+    /// stay as loud as one.
+    fn fade(&mut self) -> f32 {
+        let rate = u64::from(self.rate);
+        let mut level = 1.0;
+        let fade_in = self.shared.fade_in_ms.load(Ordering::Acquire) * rate / 1000;
+        if self.frames < fade_in {
+            level = (self.frames as f32 / fade_in as f32 * FRAC_PI_2).sin();
+        }
+        if self.fading_out.is_none() {
+            let ms = self.shared.fade_out_ms.load(Ordering::Acquire);
+            if ms > 0 {
+                self.fading_out = Some((self.frames, (ms * rate / 1000).max(1)));
+            }
+        }
+        if let Some((from, length)) = self.fading_out {
+            let done = (self.frames - from) as f32 / length as f32;
+            level *= (done.min(1.0) * FRAC_PI_2).cos();
+        }
+        level
+    }
+
     fn end(&mut self) {
         self.ended = true;
         self.shared.finished.store(true, Ordering::Release);
@@ -251,6 +296,7 @@ impl Source {
                     self.samples = block.samples;
                     self.at = 0;
                     self.silence = false;
+                    self.envelope = self.fade();
                     self.shared.waiting.store(false, Ordering::Release);
                     return;
                 }
@@ -287,12 +333,14 @@ impl Iterator for Source {
             self.shared.played_us.fetch_add(total / u64::from(self.rate), Ordering::Relaxed);
             self.frame_us_remainder = total % u64::from(self.rate);
             self.shared.started.store(true, Ordering::Release);
+            self.frames += 1;
+            self.envelope = self.fade();
         }
         // Refill straight away, so the span reported next is never empty before the end.
         if self.at >= self.samples.len() || (stale && self.at.is_multiple_of(usize::from(self.channels))) {
             self.refill();
         }
-        Some((sample * self.gain).clamp(-1.0, 1.0))
+        Some((sample * self.gain * self.envelope).clamp(-1.0, 1.0))
     }
 }
 
@@ -311,5 +359,110 @@ impl rodio::Source for Source {
 
     fn total_duration(&self) -> Option<Duration> {
         None
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use std::{io::Cursor, time::Instant};
+
+    use super::*;
+
+    const RATE: u32 = 8000;
+
+    /// A mono 16 bit WAV file that holds a steady half scale tone for `seconds`.
+    pub(in crate::audio) fn wav(seconds: u32) -> Vec<u8> {
+        let samples = RATE * seconds;
+        let mut data = Vec::new();
+        data.extend(b"RIFF");
+        data.extend((36 + samples * 2).to_le_bytes());
+        data.extend(b"WAVEfmt ");
+        data.extend(16u32.to_le_bytes());
+        data.extend(1u16.to_le_bytes()); // PCM
+        data.extend(1u16.to_le_bytes()); // mono
+        data.extend(RATE.to_le_bytes());
+        data.extend((RATE * 2).to_le_bytes());
+        data.extend(2u16.to_le_bytes());
+        data.extend(16u16.to_le_bytes());
+        data.extend(b"data");
+        data.extend((samples * 2).to_le_bytes());
+        for _ in 0..samples {
+            data.extend(16384i16.to_le_bytes());
+        }
+        data
+    }
+
+    /// A way to open a steady tone.
+    pub(in crate::audio) fn tone(seconds: u32) -> Opener {
+        let file = wav(seconds);
+        Arc::new(move |_| {
+            Ok(shanty_api::MediaResponse {
+                reader: Box::new(Cursor::new(file.clone())),
+                content_type: "audio/wav".into(),
+                content_length: Some(file.len() as u64),
+                file_name: None,
+            })
+        })
+    }
+
+    /// A source on a steady tone.
+    fn song(seconds: u32) -> (Source, Handle) {
+        new(tone(seconds), 0, 0, 1.0, false)
+    }
+
+    /// The next sample of the song itself, waiting out the silence played while the decoder
+    /// catches up.
+    fn heard(source: &mut Source) -> f32 {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let gap = source.silence;
+            let sample = source.next().expect("the song ended");
+            if !gap {
+                return sample;
+            }
+            assert!(Instant::now() < deadline, "the song never started");
+            thread::sleep(Duration::from_micros(100));
+        }
+    }
+
+    fn take(source: &mut Source, count: usize) -> Vec<f32> {
+        (0..count).map(|_| heard(source)).collect()
+    }
+
+    #[test]
+    fn a_fade_in_rises_from_silence_to_the_full_level() {
+        let (mut source, handle) = song(4);
+        handle.fade_in(1000);
+        let samples = take(&mut source, RATE as usize * 2);
+        assert!(samples[0].abs() < 0.01);
+        assert!(samples[RATE as usize / 2] > 0.2 && samples[RATE as usize / 2] < 0.45);
+        assert!((samples[RATE as usize * 3 / 2] - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_fade_out_falls_to_silence_and_stays_there() {
+        let (mut source, handle) = song(4);
+        let before = take(&mut source, 100);
+        assert!((before[99] - 0.5).abs() < 0.01);
+        handle.fade_out(500);
+        let after = take(&mut source, RATE as usize);
+        assert!(after[RATE as usize / 4] > 0.2 && after[RATE as usize / 4] < 0.45);
+        assert!(after[RATE as usize - 1].abs() < 0.01);
+    }
+
+    #[test]
+    fn two_songs_crossing_stay_as_loud_as_one() {
+        let (mut old, old_handle) = song(4);
+        let (mut new, new_handle) = song(4);
+        take(&mut old, 1);
+        new_handle.fade_in(1000);
+        old_handle.fade_out(1000);
+        let rising = take(&mut new, 1);
+        assert!(rising[0] < 0.01);
+        take(&mut old, RATE as usize / 2);
+        take(&mut new, RATE as usize / 2);
+        // Halfway through, each is at cos or sin of 45 degrees, so their powers add to full.
+        let power = heard(&mut old).powi(2) + heard(&mut new).powi(2);
+        assert!((power - 0.25).abs() < 0.01, "power {power}");
     }
 }

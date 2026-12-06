@@ -20,6 +20,7 @@ use crate::{
 };
 
 const BIT_RATES: [u32; 6] = [0, 320, 256, 192, 128, 96];
+const CROSSFADES: [u32; 9] = [0, 2, 3, 4, 5, 6, 8, 10, 12];
 const LOG_LEVELS: [&str; 5] = ["off", "error", "warn", "info", "debug"];
 
 pub fn settings(app: &Rc<App>) {
@@ -39,6 +40,21 @@ pub fn settings(app: &Rc<App>) {
                 ReplayGainMode::Track => 1,
                 ReplayGainMode::Album => 2,
             },
+        ),
+        choice(
+            "&Crossfade between songs",
+            &[
+                "Off",
+                "2 seconds",
+                "3 seconds",
+                "4 seconds",
+                "5 seconds",
+                "6 seconds",
+                "8 seconds",
+                "10 seconds",
+                "12 seconds",
+            ],
+            CROSSFADES.iter().position(|s| *s == current.crossfade_seconds).unwrap_or(0),
         ),
         check("&Scrobble: record what you listen to", current.scrobble),
         check("Keep the &queue on the server, to carry on elsewhere", current.sync_queue),
@@ -73,22 +89,25 @@ pub fn settings(app: &Rc<App>) {
             2 => ReplayGainMode::Album,
             _ => ReplayGainMode::Off,
         };
-        settings.scrobble = answers.checked(2);
-        settings.sync_queue = answers.checked(3);
-        settings.announce_tracks = answers.checked(4);
-        settings.speak_lyrics = answers.checked(5);
-        settings.confirm_delete = answers.checked(6);
-        settings.seek_step_seconds = answers.trimmed(7).parse().unwrap_or(settings.seek_step_seconds).clamp(1, 600);
-        settings.volume_step = answers.trimmed(8).parse().unwrap_or(settings.volume_step).clamp(1, 50);
-        settings.download_folder = answers.trimmed(9);
-        LOG_LEVELS.get(answers.chosen(10)).copied().unwrap_or("warn").clone_into(&mut settings.log_level);
+        settings.crossfade_seconds = CROSSFADES.get(answers.chosen(2)).copied().unwrap_or(0);
+        settings.scrobble = answers.checked(3);
+        settings.sync_queue = answers.checked(4);
+        settings.announce_tracks = answers.checked(5);
+        settings.speak_lyrics = answers.checked(6);
+        settings.confirm_delete = answers.checked(7);
+        settings.seek_step_seconds = answers.trimmed(8).parse().unwrap_or(settings.seek_step_seconds).clamp(1, 600);
+        settings.volume_step = answers.trimmed(9).parse().unwrap_or(settings.volume_step).clamp(1, 50);
+        settings.download_folder = answers.trimmed(10);
+        LOG_LEVELS.get(answers.chosen(11)).copied().unwrap_or("warn").clone_into(&mut settings.log_level);
         if cfg!(windows) {
-            settings.global_hotkeys = answers.checked(11);
+            settings.global_hotkeys = answers.checked(12);
         }
         if let Some(field) = updates_field {
             settings.check_updates = answers.checked(field);
         }
         logkeeper::set_level(log_level(&settings.log_level));
+        let crossfade = state.settings.crossfade_seconds;
+        state.player.set_crossfade(crossfade);
         state.player.queue_changed();
     }
     app.save_settings();
