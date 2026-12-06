@@ -160,6 +160,7 @@ Open Playback > Sleep timer and choose Off, 15, 30, 45, 60 or 90 minutes, or At 
 
 - Press Ctrl+E on an item to add it to the end of the queue, or Ctrl+Shift+Enter to play it next.
 - Press Ctrl+Shift+K to open the queue. Select a song and use Delete to remove it or Alt+Up and Alt+Down to change its position.
+- Shuffle (Ctrl+U) reorders the queue, as Apple Music does: the song playing stays first and the rest follow at random, so the queue lists the songs in the order they will play. Turning it off puts the songs back in their original order. Songs you add while it is on are put back in their place too.
 - Open Playback > Clear the queue to remove all queued songs, or Playback > Save the queue as a playlist to keep it as a playlist.
 
 With **Keep the queue on the server** enabled, Shanty saves the queue and playback position and restores them on connection. Press Space to resume. Use Playback > Fetch the queue saved on the server to retrieve a queue saved by another client.

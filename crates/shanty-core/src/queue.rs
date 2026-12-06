@@ -26,15 +26,16 @@ pub struct Entry {
     /// Unique within this queue, so the same song twice stays two rows.
     pub key: u64,
     pub song: Song,
-    /// Where this entry falls when shuffle is on.
-    rank: u64,
 }
 
+/// The entries are kept in the order they play, which is the order they are shown in. Turning
+/// shuffle on reorders them, as Apple Music does, and `original` remembers the order to go back to.
 #[derive(Debug, Default)]
 pub struct Queue {
     entries: Vec<Entry>,
     current: Option<u64>,
-    shuffle: bool,
+    /// Keys in the order before shuffling, while shuffle is on.
+    original: Option<Vec<u64>>,
     pub repeat: Repeat,
     next_key: u64,
 }
@@ -44,6 +45,17 @@ fn random() -> u64 {
     // Without randomness shuffle merely keeps the order.
     let _ = getrandom::fill(&mut bytes);
     u64::from_le_bytes(bytes)
+}
+
+/// Shuffles in place, leaving the first `fixed` entries where they are.
+fn shuffle_after(entries: &mut [Entry], fixed: usize) {
+    let fixed = fixed.min(entries.len());
+    let tail = &mut entries[fixed..];
+    for i in (1..tail.len()).rev() {
+        // The bias of a remainder is far too small to matter for 64 random bits.
+        let j = (random() % (i as u64 + 1)) as usize;
+        tail.swap(i, j);
+    }
 }
 
 impl Queue {
@@ -60,7 +72,7 @@ impl Queue {
     }
 
     pub fn shuffle(&self) -> bool {
-        self.shuffle
+        self.original.is_some()
     }
 
     pub fn current_index(&self) -> Option<usize> {
@@ -81,41 +93,48 @@ impl Queue {
 
     fn make(&mut self, song: Song) -> Entry {
         self.next_key += 1;
-        Entry { key: self.next_key, song, rank: random() }
+        Entry { key: self.next_key, song }
     }
 
     /// Replaces the queue. `start` is the entry to play; with shuffle on and no start given, a
     /// random one. Returns its key.
     pub fn replace(&mut self, songs: Vec<Song>, start: Option<usize>) -> Option<u64> {
-        let entries: Vec<_> = songs.into_iter().map(|s| self.make(s)).collect();
-        self.entries = entries;
-        self.current = match start {
-            Some(index) => {
-                let key = self.entries.get(index).map(|e| e.key);
-                if let Some(entry) = self.entries.get_mut(index) {
-                    // The chosen song starts the shuffled order, so all the others still follow.
-                    entry.rank = 0;
+        let mut entries: Vec<_> = songs.into_iter().map(|s| self.make(s)).collect();
+        if self.shuffle() {
+            self.original = Some(entries.iter().map(|e| e.key).collect());
+            // The chosen song starts the shuffled order, so all the others still follow.
+            let fixed = match start.filter(|i| *i < entries.len()) {
+                Some(index) => {
+                    entries.swap(0, index);
+                    1
                 }
-                key
-            }
-            None => self.order().first().copied(),
-        };
+                None => 0,
+            };
+            shuffle_after(&mut entries, fixed);
+            self.current = entries.first().map(|e| e.key);
+            self.entries = entries;
+        } else {
+            self.current = start.and_then(|i| entries.get(i)).or(entries.first()).map(|e| e.key);
+            self.entries = entries;
+        }
         self.current
     }
 
     pub fn add(&mut self, songs: Vec<Song>) {
         let entries: Vec<_> = songs.into_iter().map(|s| self.make(s)).collect();
+        if let Some(original) = &mut self.original {
+            original.extend(entries.iter().map(|e| e.key));
+        }
         self.entries.extend(entries);
     }
 
     /// Puts songs straight after the current one, in both orders.
     pub fn play_next(&mut self, songs: Vec<Song>) {
         let at = self.current_index().map_or(0, |i| i + 1);
-        let after = self.current().map_or(0, |e| e.rank);
-        let mut entries: Vec<_> = songs.into_iter().map(|s| self.make(s)).collect();
-        // Ranks just above the current entry's, in order, put them next when shuffled too.
-        for (offset, entry) in (1u64..).zip(entries.iter_mut()) {
-            entry.rank = after.saturating_add(offset);
+        let entries: Vec<_> = songs.into_iter().map(|s| self.make(s)).collect();
+        if let Some(original) = &mut self.original {
+            let after = self.current.and_then(|c| original.iter().position(|k| *k == c)).map_or(0, |i| i + 1);
+            original.splice(after..after, entries.iter().map(|e| e.key));
         }
         self.entries.splice(at..at, entries);
     }
@@ -129,6 +148,9 @@ impl Queue {
             self.current = self.step(1, false).filter(|k| *k != key);
         }
         self.entries.remove(index);
+        if let Some(original) = &mut self.original {
+            original.retain(|k| *k != key);
+        }
     }
 
     /// Moves an entry up (negative) or down. Returns whether it moved.
@@ -148,6 +170,9 @@ impl Queue {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.current = None;
+        if self.original.is_some() {
+            self.original = Some(Vec::new());
+        }
     }
 
     pub fn select(&mut self, key: u64) -> bool {
@@ -158,42 +183,38 @@ impl Queue {
         found
     }
 
+    /// Reorders the queue: the current song first and the rest at random, or back to the order
+    /// they were in before.
     pub fn set_shuffle(&mut self, on: bool) {
-        if on && !self.shuffle {
-            for entry in &mut self.entries {
-                entry.rank = random().max(1);
-            }
-            let current = self.current;
-            if let Some(entry) = self.entries.iter_mut().find(|e| Some(e.key) == current) {
-                entry.rank = 0;
-            }
+        if on == self.shuffle() {
+            return;
         }
-        self.shuffle = on;
-    }
-
-    /// Keys in the order they'll play.
-    fn order(&self) -> Vec<u64> {
-        let mut entries: Vec<&Entry> = self.entries.iter().collect();
-        if self.shuffle {
-            entries.sort_by_key(|e| (e.rank, e.key));
+        if on {
+            self.original = Some(self.entries.iter().map(|e| e.key).collect());
+            let current = self.current_index();
+            if let Some(index) = current {
+                self.entries.swap(0, index);
+            }
+            shuffle_after(&mut self.entries, usize::from(current.is_some()));
+        } else if let Some(original) = self.original.take() {
+            self.entries.sort_by_key(|e| original.iter().position(|k| *k == e.key));
         }
-        entries.iter().map(|e| e.key).collect()
     }
 
     fn step(&self, by: isize, wrap: bool) -> Option<u64> {
-        let order = self.order();
+        let order = &self.entries;
         if order.is_empty() {
             return None;
         }
-        let Some(at) = self.current.and_then(|c| order.iter().position(|k| *k == c)) else {
-            return order.first().copied();
+        let Some(at) = self.current.and_then(|c| order.iter().position(|e| e.key == c)) else {
+            return order.first().map(|e| e.key);
         };
         let to = at as isize + by;
         let len = order.len() as isize;
         if (0..len).contains(&to) {
-            Some(order[to as usize])
+            Some(order[to as usize].key)
         } else if wrap {
-            Some(order[to.rem_euclid(len) as usize])
+            Some(order[to.rem_euclid(len) as usize].key)
         } else {
             None
         }
@@ -256,6 +277,51 @@ mod tests {
         assert_eq!(seen[0], "c");
         seen.sort();
         assert_eq!(seen, ["a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn shuffle_reorders_the_list_and_off_restores_it() {
+        let names: Vec<String> = (0..30).map(|i| format!("s{i:02}")).collect();
+        let list: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut q = Queue::default();
+        q.replace(songs(&list), Some(7));
+        q.set_shuffle(true);
+        assert!(q.shuffle());
+        // The playing song leads, nothing is lost, and the list is no longer in order.
+        assert_eq!(q.song_ids()[0], "s07");
+        assert_eq!(current(&q), "s07");
+        let mut sorted = q.song_ids();
+        sorted.sort();
+        assert_eq!(sorted, names);
+        assert_ne!(q.song_ids(), names);
+        q.set_shuffle(false);
+        assert_eq!(q.song_ids(), names);
+        assert_eq!(current(&q), "s07");
+    }
+
+    #[test]
+    fn songs_added_while_shuffled_keep_their_place_when_it_is_turned_off() {
+        let mut q = Queue::default();
+        q.replace(songs(&["a", "b", "c"]), Some(0));
+        q.set_shuffle(true);
+        q.add(songs(&["z"]));
+        q.play_next(songs(&["n"]));
+        assert_eq!(q.song_ids()[..2], ["a", "n"]);
+        let b = q.entries().iter().find(|e| e.song.id == "b").unwrap().key;
+        q.remove(b);
+        q.set_shuffle(false);
+        assert_eq!(q.song_ids(), ["a", "n", "c", "z"]);
+    }
+
+    #[test]
+    fn replacing_while_shuffled_starts_with_the_chosen_song() {
+        let mut q = Queue::default();
+        q.set_shuffle(true);
+        q.replace(songs(&["a", "b", "c", "d"]), Some(2));
+        assert_eq!(q.song_ids()[0], "c");
+        q.set_shuffle(false);
+        assert_eq!(q.song_ids(), ["a", "b", "c", "d"]);
+        assert_eq!(current(&q), "c");
     }
 
     #[test]
