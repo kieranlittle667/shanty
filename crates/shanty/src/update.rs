@@ -18,6 +18,12 @@ const PUBLIC_KEY: &str = env!("SHANTY_UPDATE_KEY");
 /// What a release calls this system's files: `shanty-windows-x64.zip` and the like.
 const ARCH: &str = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
 
+/// Only the Windows installer is named for the processor alone, `shanty_setup-x64.exe`. A Mac app
+/// bundle counts as an installed copy too, and its disk image is `shanty-macos-arm64.dmg`.
+fn installer_suffix() -> String {
+    if cfg!(windows) { format!("-{ARCH}") } else { format!("-{}-{ARCH}", std::env::consts::OS) }
+}
+
 fn install_kind() -> InstallKind {
     // Only the archive is published for Linux, wherever it was unpacked to.
     if cfg!(target_os = "linux") { InstallKind::Portable } else { Homeport::new("Shanty").kind().into() }
@@ -27,8 +33,7 @@ fn config_for(repository: &str, public_key: &str) -> UpdaterConfig {
     let version = env!("CARGO_PKG_VERSION");
     UpdaterConfig::new(repository, "shanty", "Shanty", public_key, version)
         .with_asset_suffix(format!("-{}-{ARCH}", std::env::consts::OS))
-        // The installer is named for the processor alone: `shanty_setup-x64.exe`.
-        .with_installer_asset_suffix(format!("-{ARCH}"))
+        .with_installer_asset_suffix(installer_suffix())
         .with_install_kind(install_kind())
 }
 
@@ -82,6 +87,22 @@ mod tests {
     use ship_shape::{UpdateError, download_update_file};
 
     use super::*;
+
+    /// The names a release carries are `shanty-windows-x64.zip`, `shanty_setup-x64.exe`,
+    /// `shanty-macos-arm64.dmg` and `shanty-linux-x64.tar.gz`. Looking for `shanty-arm64.dmg` on a Mac
+    /// made every update fail with "no matching download asset".
+    #[test]
+    fn suffixes_match_the_release_file_names() {
+        let config = config_for("owner/name", "key");
+        let os = std::env::consts::OS;
+        assert_eq!(config.asset_suffix, format!("-{os}-{ARCH}"));
+        let installer = config.installer_asset_suffix.as_deref().unwrap();
+        if cfg!(windows) {
+            assert_eq!(installer, format!("-{ARCH}"));
+        } else {
+            assert_eq!(installer, config.asset_suffix);
+        }
+    }
 
     /// Serves `file` at one address and `signature` at any ending in `.minisig`, twice over.
     fn serve(file: Vec<u8>, signature: String) -> String {
