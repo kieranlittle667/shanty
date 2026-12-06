@@ -3,7 +3,13 @@
 //! loud and records nothing). Skipped unless `SHANTY_LIVE_CONFIG_DIR` names a settings folder that
 //! has a server with its password saved.
 
-use std::{env, path::{Path, PathBuf}, sync::Arc, thread, time::Duration};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread,
+    time::Duration,
+};
 
 use shanty_api::{Auth, ServerUrl, StreamOptions, Subsonic, Zeroizing, models::Song};
 use shanty_core::{
