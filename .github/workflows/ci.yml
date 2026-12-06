@@ -1,6 +1,7 @@
 name: CI
 
-# Linux runs for every change. Windows and macOS minutes cost more, so run those by hand.
+# Every system is built and tested for every change. The repository is public, so GitHub's own
+# runners are free. If it ever goes private, run the Windows and macOS jobs by hand instead.
 on:
   push:
     branches: [main]
@@ -50,7 +51,6 @@ jobs:
 
   desktop:
     name: ${{ matrix.os }}
-    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:

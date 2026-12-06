@@ -59,7 +59,7 @@ To build, choose **Actions, Release build, Run workflow** on GitHub, or:
 gh workflow run release.yml --repo kieranlittle667/shanty -f draft=true
 ```
 
-With `draft`, the signed files are attached to a draft release for the version in `Cargo.toml`, which you check and publish yourself. Without it they are only downloadable from the workflow run, for 14 days. While the repository is private these runs use your Actions minutes, and macOS minutes count ten times.
+With `draft`, the signed files are attached to a draft release for the version in `Cargo.toml`, which you check and publish yourself. Without it they are only downloadable from the workflow run, for 14 days. The repository is public, so these runs are free.
 
 Check the workflow result and generated artifacts before publishing. If the Mac job fails with `MAC verification failed`, the stored certificate password doesn't match the exported file: export it again and set both secrets.
 
