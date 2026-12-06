@@ -51,7 +51,9 @@ fn a_real_song_plays_on_a_real_player() {
     let (client, id) = (Arc::clone(&api), song.id.clone());
     let track = Track {
         token: 1,
-        open: Arc::new(move |_| client.stream(&id, &StreamOptions { format: Some("raw".into()), ..Default::default() })),
+        open: Arc::new(move |_| {
+            client.stream(&id, &StreamOptions { format: Some("raw".into()), ..Default::default() })
+        }),
         gain: 1.0,
         live: false,
         server_seek: false,
@@ -87,7 +89,9 @@ fn track_for(api: &Arc<Subsonic>, song: &shanty_api::models::Song, token: u64) -
     let (client, id) = (Arc::clone(api), song.id.clone());
     Track {
         token,
-        open: Arc::new(move |_| client.stream(&id, &StreamOptions { format: Some("raw".into()), ..Default::default() })),
+        open: Arc::new(move |_| {
+            client.stream(&id, &StreamOptions { format: Some("raw".into()), ..Default::default() })
+        }),
         gain: 1.0,
         live: false,
         server_seek: false,
