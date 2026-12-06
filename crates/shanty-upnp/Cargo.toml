@@ -1,0 +1,26 @@
+[package]
+name = "shanty-upnp"
+description = "Finds and controls UPnP and DLNA media renderers, and serves them songs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom = "0.4"
+quick-xml = "0.42"
+tracing.workspace = true
+ureq = { version = "3.5", default-features = false }
+url = "2.5"
+
+[lints]
+workspace = true
+
+[features]
+# A pretend player, for tests here and in other crates.
+fake = []
+
+[dev-dependencies]
+# Turns the pretend player on for this crate's own tests.
+shanty-upnp = { path = ".", features = ["fake"] }

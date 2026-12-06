@@ -7,7 +7,11 @@ use std::{
 };
 
 use key_chord::KeyChord;
-use shanty_core::{audio, config::ReplayGainMode};
+use shanty_core::{
+    audio::{self, remote::RemoteEngine},
+    config::ReplayGainMode,
+};
+use shanty_upnp::Renderer;
 use wx_utils::shortcuts::{ShortcutModel, TabScope, prompt_for_shortcuts};
 
 use crate::{
@@ -16,6 +20,7 @@ use crate::{
     dialogs::{self, check, choice, form, text},
     media,
     playback::Sleep,
+    tasks,
     text::clean,
 };
 
@@ -217,6 +222,50 @@ pub fn output_device(app: &Rc<App>) {
         state.settings.output_device = device;
     }
     app.save_settings();
+}
+
+/// Looks for players on the network and lets the user pick where songs play.
+pub fn play_on(app: &Rc<App>) {
+    app.say("Looking for players on your network…");
+    let app = Rc::clone(app);
+    tasks::spawn(|| shanty_upnp::discover(Duration::from_secs(4)), move |players| choose_player(&app, players));
+}
+
+fn choose_player(app: &Rc<App>, players: Vec<Renderer>) {
+    let current = app.state.borrow().player.target().map(str::to_owned);
+    if players.is_empty() && current.is_none() {
+        app.alert(
+            "No players were found. They need to support UPnP or DLNA, be on the same network as this computer,              and be allowed through its firewall.",
+        );
+        return;
+    }
+    let mut names = vec!["This computer".to_owned()];
+    names.extend(players.iter().map(|p| clean(&p.name)));
+    let selected = current.as_deref().and_then(|c| players.iter().position(|p| p.name == c)).map_or(0, |i| i + 1);
+    let Some(chosen) = dialogs::choose(&app.frame, "Play on", "Play through", &names, selected) else {
+        return;
+    };
+    let Some(renderer) = chosen.checked_sub(1).and_then(|i| players.get(i)).cloned() else {
+        let settings = app.state.borrow().settings.clone();
+        app.state.borrow_mut().player.use_local(&settings);
+        app.say("Playing on this computer");
+        app.update_now();
+        app.queue_shown_changed();
+        return;
+    };
+    let name = clean(&renderer.name);
+    app.say(&format!("Connecting to {name}…"));
+    let app = Rc::clone(app);
+    tasks::spawn(move || RemoteEngine::connect(renderer), move |result| match result {
+        Ok(engine) => {
+            let settings = app.state.borrow().settings.clone();
+            app.state.borrow_mut().player.use_remote(engine, &settings);
+            app.say(&format!("Playing on {name}"));
+            app.update_now();
+            app.queue_shown_changed();
+        }
+        Err(why) => app.alert(&format!("Couldn't play on {name}. {why}")),
+    });
 }
 
 pub fn sleep_timer(app: &Rc<App>) {

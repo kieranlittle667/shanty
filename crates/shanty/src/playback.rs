@@ -12,7 +12,7 @@ use shanty_api::{
     public,
 };
 use shanty_core::{
-    audio::{Engine, Event, Opener, State, Track},
+    audio::{About, Engine, Event, Opener, Playback, State, Track, remote::RemoteEngine},
     config::{ReplayGainMode, Settings},
     queue::Queue,
 };
@@ -72,7 +72,11 @@ pub enum Sleep {
 }
 
 pub struct Player {
-    engine: Engine,
+    engine: Box<dyn Playback>,
+    /// The other device playing, if it isn't this computer.
+    target: Option<String>,
+    /// This computer's volume, kept while another device has its own.
+    local_volume: u8,
     pub queue: Queue,
     api: Option<Arc<Subsonic>>,
     current: Option<Loaded>,
@@ -135,6 +139,10 @@ fn gain(song: &Song, mode: ReplayGainMode) -> f32 {
     factor.min(limit).clamp(0.0, 4.0)
 }
 
+fn local_engine(settings: &Settings) -> Box<dyn Playback> {
+    Box::new(Engine::new(settings.volume, &settings.output_device, u64::from(settings.crossfade_seconds) * 1000))
+}
+
 fn stream_options(song: &Song, max_bit_rate: u32, force_convert: bool) -> StreamOptions {
     let playable = PLAYABLE.contains(&song.suffix.to_ascii_lowercase().as_str()) || song.suffix.is_empty();
     let over_limit = max_bit_rate > 0 && song.bit_rate.is_none_or(|r| r > i64::from(max_bit_rate));
@@ -152,7 +160,9 @@ fn stream_options(song: &Song, max_bit_rate: u32, force_convert: bool) -> Stream
 impl Player {
     pub fn new(settings: &Settings) -> Self {
         Self {
-            engine: Engine::new(settings.volume, &settings.output_device, u64::from(settings.crossfade_seconds) * 1000),
+            engine: local_engine(settings),
+            target: None,
+            local_volume: settings.volume,
             queue: Queue::default(),
             api: None,
             current: None,
@@ -185,6 +195,54 @@ impl Player {
         self.queue.clear();
         self.unsaved = false;
         self.api = api;
+    }
+
+    /// The name of the other device playing, or nothing when it is this computer.
+    pub fn target(&self) -> Option<&str> {
+        self.target.as_deref()
+    }
+
+    /// Moves playing to another device, carrying on from the same place.
+    pub fn use_remote(&mut self, remote: RemoteEngine, settings: &Settings) {
+        let name = remote.name().to_owned();
+        if self.target.is_none() {
+            self.local_volume = self.volume;
+        }
+        // The device has its own volume, so what it says is what is shown.
+        if let Some(volume) = remote.initial_volume() {
+            self.volume = volume;
+        }
+        self.muted = false;
+        self.switch(Box::new(remote), Some(name), settings);
+    }
+
+    /// Brings playing back to this computer.
+    pub fn use_local(&mut self, settings: &Settings) {
+        if self.target.is_some() {
+            self.volume = self.local_volume;
+        }
+        self.muted = false;
+        self.switch(local_engine(settings), None, settings);
+    }
+
+    fn switch(&mut self, engine: Box<dyn Playback>, target: Option<String>, settings: &Settings) {
+        let resume = self.current.as_ref().map(|c| (c.key, c.what.clone(), self.position_ms(), self.state()));
+        self.report("stopped");
+        self.engine.stop();
+        self.current = None;
+        self.next = None;
+        self.engine = engine;
+        self.target = target;
+        match resume {
+            Some((Some(key), _, position, state)) => {
+                self.play_entry(key, settings, position);
+                if state == State::Paused {
+                    self.engine.set_paused(true);
+                }
+            }
+            Some((None, Playing::Radio(station), ..)) => self.play_radio(station),
+            _ => {}
+        }
     }
 
     pub fn state(&self) -> State {
@@ -237,6 +295,12 @@ impl Player {
             server_seek: converted,
             start_ms,
             duration_ms: song.duration.and_then(|d| u64::try_from(d).ok()).map(|d| d * 1000),
+            about: About {
+                title: song.display_title().to_owned(),
+                artist: song.performer().to_owned(),
+                album: song.album.clone(),
+                suffix: song.suffix.clone(),
+            },
         };
         let loaded = Loaded { token, key: Some(key), what: Playing::Song(song.clone()), converted };
         Some((track, loaded))
@@ -278,7 +342,7 @@ impl Player {
         let address = station.stream_url.clone();
         let open: Opener = Arc::new(move |_| public::open_radio(&address));
         let token = self.token();
-        let track = Track { token, open, gain: 1.0, live: true, server_seek: false, start_ms: 0, duration_ms: None };
+        let track = Track { token, open, gain: 1.0, live: true, server_seek: false, start_ms: 0, duration_ms: None, about: About::default() };
         let loaded = Loaded { token, key: None, what: Playing::Radio(station), converted: true };
         self.begin(track, loaded);
         // A station isn't part of the queue.
@@ -556,7 +620,10 @@ impl Player {
             }
             Event::DeviceLost(why) => {
                 tracing::warn!(why, "sound device lost");
-                notices.push(Notice::Message("The sound device changed, so playback is paused.".into()));
+                notices.push(Notice::Message(match &self.target {
+                    Some(name) => format!("Lost contact with {name}."),
+                    None => "The sound device changed, so playback is paused.".into(),
+                }));
             }
             Event::Started(_) | Event::Ended(_) => {}
         }

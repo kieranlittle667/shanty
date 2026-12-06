@@ -2652,10 +2652,23 @@ dependencies = [
  "serde",
  "serde_json",
  "shanty-api",
+ "shanty-upnp",
  "symphonia",
  "tracing",
  "url",
  "zeroize",
+]
+
+[[package]]
+name = "shanty-upnp"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "quick-xml",
+ "shanty-upnp",
+ "tracing",
+ "ureq",
+ "url",
 ]
 
 [[package]]

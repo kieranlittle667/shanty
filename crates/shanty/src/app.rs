@@ -919,7 +919,10 @@ impl App {
                         state.player.volume.saturating_sub(step)
                     };
                     state.player.set_volume(volume);
-                    state.settings.volume = state.player.volume;
+                    // Another device's volume isn't this computer's.
+                    if state.player.target().is_none() {
+                        state.settings.volume = state.player.volume;
+                    }
                     state.player.volume
                 };
                 self.say(&format!("Volume {volume}"));
@@ -1113,6 +1116,7 @@ impl App {
                     Repeat::One => "repeat one".into(),
                 },
                 if state.player.muted { "muted".into() } else { format!("volume {}", state.player.volume) },
+                state.player.target().map(|name| format!("playing on {name}")).unwrap_or_default(),
             ]);
             let title = match state.player.playing() {
                 Some(p) if status != Audio::Stopped => format!("{} - Shanty", clean(p.title())),

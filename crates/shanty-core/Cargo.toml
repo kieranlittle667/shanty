@@ -14,10 +14,14 @@ rodio = { version = "0.23", default-features = false, features = ["playback"] }
 serde.workspace = true
 serde_json.workspace = true
 shanty-api.workspace = true
+shanty-upnp.workspace = true
 symphonia = { version = "0.6", default-features = false, features = ["aac", "adpcm", "alac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav", "aiff"] }
 tracing.workspace = true
 url = "2.5"
 zeroize = "1.9"
+
+[dev-dependencies]
+shanty-upnp = { workspace = true, features = ["fake"] }
 
 [lints]
 workspace = true

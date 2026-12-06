@@ -20,6 +20,7 @@ serde_json.workspace = true
 ship-shape = "0.6.1"
 shanty-api.workspace = true
 shanty-core.workspace = true
+shanty-upnp.workspace = true
 tracing.workspace = true
 wx-utils = { version = "0.5.3", features = ["global-hotkeys", "shortcuts"] }
 wxdragon = { version = "0.9.25", default-features = false }

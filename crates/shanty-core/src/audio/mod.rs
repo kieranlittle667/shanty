@@ -3,6 +3,7 @@
 
 pub mod buffer;
 pub mod decode;
+pub mod remote;
 mod source;
 
 use std::{
@@ -30,6 +31,16 @@ use source::Handle;
 /// a stream that can't be sought, by asking the server to start later.
 pub type Opener = Arc<dyn Fn(u64) -> shanty_api::Result<MediaResponse> + Send + Sync>;
 
+/// What to tell another device about a song, which plays it itself.
+#[derive(Debug, Clone, Default)]
+pub struct About {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    /// The file ending, such as `flac`.
+    pub suffix: String,
+}
+
 #[derive(Clone)]
 pub struct Track {
     /// The caller's name for this load, echoed in events.
@@ -45,6 +56,27 @@ pub struct Track {
     pub start_ms: u64,
     /// How long the song is, if known. Without it the engine can't tell when to crossfade.
     pub duration_ms: Option<u64>,
+    /// For devices that play it themselves; the local engine doesn't use it.
+    pub about: About,
+}
+
+/// Something that plays songs: this computer's sound output, or another device.
+pub trait Playback {
+    /// Plays this now, in place of anything else.
+    fn load(&self, track: Track);
+    /// Has this ready to follow the current song without a gap.
+    fn preload(&self, track: Track);
+    fn drop_preload(&self);
+    fn set_paused(&self, paused: bool);
+    fn stop(&self);
+    fn seek(&self, position_ms: u64);
+    fn set_volume(&self, volume: u8);
+    fn set_crossfade(&self, ms: u64);
+    /// An empty name is the system's default device.
+    fn set_device(&self, name: &str);
+    fn status(&self) -> Status;
+    /// What has happened since last asked.
+    fn events(&self) -> Vec<Event>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,6 +227,52 @@ impl Engine {
     /// What has happened since last asked.
     pub fn events(&self) -> Vec<Event> {
         self.events.lock().unwrap_or_else(PoisonError::into_inner).try_iter().collect()
+    }
+}
+
+impl Playback for Engine {
+    fn load(&self, track: Track) {
+        Self::load(self, track);
+    }
+
+    fn preload(&self, track: Track) {
+        Self::preload(self, track);
+    }
+
+    fn drop_preload(&self) {
+        Self::drop_preload(self);
+    }
+
+    fn set_paused(&self, paused: bool) {
+        Self::set_paused(self, paused);
+    }
+
+    fn stop(&self) {
+        Self::stop(self);
+    }
+
+    fn seek(&self, position_ms: u64) {
+        Self::seek(self, position_ms);
+    }
+
+    fn set_volume(&self, volume: u8) {
+        Self::set_volume(self, volume);
+    }
+
+    fn set_crossfade(&self, ms: u64) {
+        Self::set_crossfade(self, ms);
+    }
+
+    fn set_device(&self, name: &str) {
+        Self::set_device(self, name);
+    }
+
+    fn status(&self) -> Status {
+        Self::status(self)
+    }
+
+    fn events(&self) -> Vec<Event> {
+        Self::events(self)
     }
 }
 
@@ -566,6 +644,7 @@ mod tests {
             server_seek: false,
             start_ms: 0,
             duration_ms: Some(6000),
+            about: About::default(),
         }
     }
 

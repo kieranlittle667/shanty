@@ -163,6 +163,7 @@ pub fn run(app: &Rc<App>, action: Action) {
         A::Settings => return crate::prefs::settings(app),
         A::Shortcuts => return crate::prefs::shortcuts(app),
         A::OutputDevice => return crate::prefs::output_device(app),
+        A::PlayOn => return crate::prefs::play_on(app),
         A::Downloads => return cancel_downloads(app),
         A::Help => return crate::help::show_guide(app),
         A::OpenLogs => return crate::help::open_folder(app),
