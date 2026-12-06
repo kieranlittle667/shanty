@@ -144,6 +144,7 @@ These are the default shortcuts. Change them from File > Keyboard shortcuts. On 
 | Servers | Ctrl+Shift+N | Command+Shift+N |
 | Settings | Ctrl+, | Command+, |
 | User guide | F1 | F1 |
+| Check for updates | Shift+F1 | Shift+F1 |
 | Exit | Ctrl+Q | Command+Q |
 
 ## Playing music
@@ -272,7 +273,7 @@ The Queue shortcut is Command+Shift+K. Quitting is Command+Q.
 
 ## Updates
 
-**Help, Check for updates** looks for a newer version. If there is one, a window shows what's new and asks whether to install it. The download is checked against Shanty's signing key before anything is changed. On Windows and Linux, Shanty then closes, updates and starts again. On a Mac, it opens the disk image: quit Shanty and drag the new version over the old one.
+**Help, Check for updates** (Shift+F1) looks for a newer version. If there is one, a window shows what's new and asks whether to install it. The download is checked against Shanty's signing key before anything is changed. On Windows and Linux, Shanty then closes, updates and starts again. On a Mac, it opens the disk image: quit Shanty and drag the new version over the old one.
 
 Copies built without a releases address say that they can't check.
 

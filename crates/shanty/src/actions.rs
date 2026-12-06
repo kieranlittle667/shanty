@@ -161,7 +161,7 @@ actions! {
 
     Help = Help, "User &guide", "F1";
     OpenLogs = Help, "Open the settings and log &folder", "";
-    CheckUpdates = Help, "Check for &updates…", "";
+    CheckUpdates = Help, "Check for &updates…", "Shift+F1";
     Credits = Help, "&Credits and licences", "";
     About = Help, "&About Shanty", "";
 }
