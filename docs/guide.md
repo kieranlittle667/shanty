@@ -210,6 +210,7 @@ Open File > Settings (Ctrl+,). The available settings are:
 
 * **Highest bit rate**: have the server convert to MP3 to save data.
 * **Even out loudness with ReplayGain**, by song or by album. This needs ReplayGain tags in your files.
+* **Crossfade between songs**: off, or 2 to 12 seconds. With it on, the next song fades in as the current one fades out, so albums meant to play gapless will blend instead. It needs the song's length from the server, so it is skipped for radio and anything without one, and when you skip or pick a song yourself the change is immediate.
 * **Scrobble**: record what you listen to.
 * **Keep the queue on the server**: save and restore the queue and playback position. On by default.
 * **Announce each new song**: speak track changes. Off by default.

@@ -152,7 +152,7 @@ fn stream_options(song: &Song, max_bit_rate: u32, force_convert: bool) -> Stream
 impl Player {
     pub fn new(settings: &Settings) -> Self {
         Self {
-            engine: Engine::new(settings.volume, &settings.output_device),
+            engine: Engine::new(settings.volume, &settings.output_device, u64::from(settings.crossfade_seconds) * 1000),
             queue: Queue::default(),
             api: None,
             current: None,
@@ -236,6 +236,7 @@ impl Player {
             live: false,
             server_seek: converted,
             start_ms,
+            duration_ms: song.duration.and_then(|d| u64::try_from(d).ok()).map(|d| d * 1000),
         };
         let loaded = Loaded { token, key: Some(key), what: Playing::Song(song.clone()), converted };
         Some((track, loaded))
@@ -277,7 +278,7 @@ impl Player {
         let address = station.stream_url.clone();
         let open: Opener = Arc::new(move |_| public::open_radio(&address));
         let token = self.token();
-        let track = Track { token, open, gain: 1.0, live: true, server_seek: false, start_ms: 0 };
+        let track = Track { token, open, gain: 1.0, live: true, server_seek: false, start_ms: 0, duration_ms: None };
         let loaded = Loaded { token, key: None, what: Playing::Radio(station), converted: true };
         self.begin(track, loaded);
         // A station isn't part of the queue.
@@ -375,6 +376,10 @@ impl Player {
         self.muted = !self.muted;
         self.engine.set_volume(if self.muted { 0 } else { self.volume });
         self.muted
+    }
+
+    pub fn set_crossfade(&mut self, seconds: u32) {
+        self.engine.set_crossfade(u64::from(seconds) * 1000);
     }
 
     pub fn set_device(&mut self, name: &str) {

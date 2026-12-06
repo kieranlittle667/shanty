@@ -43,6 +43,8 @@ pub struct Track {
     pub server_seek: bool,
     /// Where to start.
     pub start_ms: u64,
+    /// How long the song is, if known. Without it the engine can't tell when to crossfade.
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +82,7 @@ enum Command {
     Stop,
     Seek(u64),
     Volume(u8),
+    Crossfade(u64),
     Device(String),
     DeviceFailed(String),
     Quit,
@@ -110,7 +113,7 @@ fn amplitude(volume: u8) -> f32 {
 }
 
 impl Engine {
-    pub fn new(volume: u8, device: &str) -> Self {
+    pub fn new(volume: u8, device: &str, crossfade_ms: u64) -> Self {
         let (commands, received) = mpsc::channel();
         let (events_out, events) = mpsc::channel();
         let status = Arc::new(Mutex::new(Status::default()));
@@ -125,9 +128,11 @@ impl Engine {
                 output: None,
                 device,
                 volume,
+                crossfade_ms,
                 paused: false,
                 current: None,
                 next: None,
+                fading: None,
             }
             .run(&received);
         });
@@ -173,6 +178,11 @@ impl Engine {
         self.send(Command::Volume(volume));
     }
 
+    /// How long songs overlap at a change; zero plays them one straight after another.
+    pub fn set_crossfade(&self, ms: u64) {
+        self.send(Command::Crossfade(ms));
+    }
+
     /// An empty name is the system's default device.
     pub fn set_device(&self, name: &str) {
         self.send(Command::Device(name.to_owned()));
@@ -200,11 +210,15 @@ struct Loaded {
     /// Where the stream the decoder is reading began.
     offset_ms: u64,
     announced: bool,
+    /// The queue on the device this song plays from. Songs that follow each other without a
+    /// crossfade share one, which is what makes them gapless; a song to be crossfaded into waits
+    /// paused on a player of its own.
+    player: Arc<Player>,
 }
 
 struct Output {
-    // The player must go before the device it plays on.
-    player: Player,
+    // The players must go before the device they play on.
+    player: Arc<Player>,
     sink: MixerDeviceSink,
 }
 
@@ -215,9 +229,12 @@ struct Worker {
     output: Option<Output>,
     device: String,
     volume: u8,
+    crossfade_ms: u64,
     paused: bool,
     current: Option<Loaded>,
     next: Option<Loaded>,
+    /// A song fading out under the current one, and where in it the fade ends.
+    fading: Option<(Loaded, u64)>,
 }
 
 impl Worker {
@@ -259,26 +276,61 @@ impl Worker {
                 .open_sink_or_fallback()
                 .map_err(|e| format!("couldn't open the sound device: {e}"))?;
             sink.log_on_drop(false);
-            let player = Player::connect_new(sink.mixer());
+            let player = Arc::new(Player::connect_new(sink.mixer()));
             player.set_volume(amplitude(self.volume));
             self.output = Some(Output { player, sink });
         }
         self.output.as_ref().ok_or_else(|| "no sound output".to_owned())
     }
 
-    fn start(&mut self, track: Track, position_ms: u64) -> Option<Loaded> {
+    /// Sets a song going. With `separate` it waits, paused, on a player of its own.
+    fn start(&mut self, track: Track, position_ms: u64, separate: bool) -> Option<Loaded> {
         let by_server = track.server_seek && position_ms > 0;
         let offset_ms = if by_server { position_ms / 1000 * 1000 } else { 0 };
         let seek_to = if by_server || track.live { 0 } else { position_ms };
         let (source, handle) = source::new(Arc::clone(&track.open), offset_ms / 1000, seek_to, track.gain, track.live);
-        match self.open_output() {
-            Ok(output) => output.player.append(source),
+        let volume = amplitude(self.volume);
+        let chained = self.current.as_ref().map(|c| Arc::clone(&c.player));
+        let player = match self.open_output() {
+            Ok(output) if separate => {
+                let player = Arc::new(Player::connect_new(output.sink.mixer()));
+                player.set_volume(volume);
+                player.pause();
+                player
+            }
+            Ok(output) => chained.unwrap_or_else(|| Arc::clone(&output.player)),
             Err(why) => {
                 self.emit(Event::Failed(track.token, why));
                 return None;
             }
+        };
+        player.append(source);
+        Some(Loaded { track, handle, offset_ms, announced: false, player })
+    }
+
+    /// Has a song ready to follow the current one, crossfaded into if that is wanted and possible.
+    fn ready_next(&mut self, track: Track) -> Option<Loaded> {
+        let fades = self.crossfade_ms > 0
+            && !track.live
+            && self.current.as_ref().is_some_and(|c| !c.track.live && c.track.duration_ms.is_some());
+        self.start(track, 0, fades)
+    }
+
+    /// Pauses or resumes what is audible. A song waiting to be crossfaded into stays paused.
+    fn apply_pause(&self) {
+        let audible = self
+            .output
+            .iter()
+            .map(|o| &o.player)
+            .chain(self.current.iter().map(|c| &c.player))
+            .chain(self.fading.iter().map(|(f, _)| &f.player));
+        for player in audible {
+            if self.paused {
+                player.pause();
+            } else {
+                player.play();
+            }
         }
-        Some(Loaded { track, handle, offset_ms, announced: false })
     }
 
     /// Throws away what is queued on the device.
@@ -286,25 +338,20 @@ impl Worker {
         // A fresh player, rather than `Player::clear`: that one waits for the device, and can go
         // on to skip a source appended afterwards if an old one ends by itself meanwhile.
         if let Some(output) = &mut self.output {
-            let player = Player::connect_new(output.sink.mixer());
+            let player = Arc::new(Player::connect_new(output.sink.mixer()));
             player.set_volume(amplitude(self.volume));
             output.player = player;
         }
-        for loaded in [self.current.take(), self.next.take()].into_iter().flatten() {
+        let fading = self.fading.take().map(|(loaded, _)| loaded);
+        for loaded in [self.current.take(), self.next.take(), fading].into_iter().flatten() {
             loaded.handle.cancel();
         }
     }
 
     fn load(&mut self, track: Track, position_ms: u64) {
         self.clear();
-        self.current = self.start(track, position_ms);
-        if let Some(output) = &self.output {
-            if self.paused {
-                output.player.pause();
-            } else {
-                output.player.play();
-            }
-        }
+        self.current = self.start(track, position_ms, false);
+        self.apply_pause();
     }
 
     fn stop(&mut self) {
@@ -336,7 +383,7 @@ impl Worker {
                 current.announced = true;
             }
             if let Some(next) = next {
-                self.next = self.start(next, 0);
+                self.next = self.ready_next(next);
             }
         } else if position_ms > Self::position_of(current) {
             // Forwards through a stream that can't be sought: decode and discard.
@@ -353,7 +400,7 @@ impl Worker {
             }
             Command::Preload(track) => {
                 if self.next.is_none() && self.current.is_some() {
-                    self.next = self.start(track, 0);
+                    self.next = self.ready_next(track);
                 }
             }
             Command::DropPreload => {
@@ -366,22 +413,19 @@ impl Worker {
             }
             Command::Pause(paused) => {
                 self.paused = paused;
-                if let Some(output) = &self.output {
-                    if paused {
-                        output.player.pause();
-                    } else {
-                        output.player.play();
-                    }
-                }
+                self.apply_pause();
             }
             Command::Stop => self.stop(),
             Command::Seek(position) => self.seek(position),
             Command::Volume(volume) => {
                 self.volume = volume;
-                if let Some(output) = &self.output {
-                    output.player.set_volume(amplitude(volume));
+                let players = self.output.iter().map(|o| &o.player).chain(self.current.iter().map(|c| &c.player));
+                let players = players.chain(self.next.iter().map(|n| &n.player));
+                for player in players.chain(self.fading.iter().map(|(f, _)| &f.player)) {
+                    player.set_volume(amplitude(volume));
                 }
             }
+            Command::Crossfade(ms) => self.crossfade_ms = ms,
             Command::Device(name) => {
                 self.device = name;
                 self.reopen();
@@ -409,13 +453,56 @@ impl Worker {
                 current.announced = true;
             }
             if let Some(next) = next {
-                self.next = self.start(next, 0);
+                self.next = self.ready_next(next);
             }
         }
     }
 
+    /// Starts the song readied to follow when the current one is within a fade of its end, and
+    /// ends the fade of the one before when it is over.
+    fn crossfade(&mut self) {
+        if let Some((old, ends)) = &self.fading
+            && (old.handle.finished() || Self::position_of(old) >= *ends)
+        {
+            old.handle.cancel();
+            self.fading = None;
+        }
+        if self.crossfade_ms == 0 || self.paused {
+            return;
+        }
+        let (Some(current), Some(next)) = (&self.current, &self.next) else {
+            return;
+        };
+        let (Some(length), true) = (current.track.duration_ms, current.announced) else {
+            return;
+        };
+        // Waiting on a player of its own means a crossfade was planned for it.
+        if Arc::ptr_eq(&current.player, &next.player) {
+            return;
+        }
+        let mut fade = self.crossfade_ms.min(length / 2);
+        if let Some(next_length) = next.track.duration_ms {
+            fade = fade.min(next_length / 2);
+        }
+        let position = Self::position_of(current);
+        if fade == 0 || position + fade < length {
+            return;
+        }
+        let (Some(old), Some(new)) = (self.current.take(), self.next.take()) else {
+            return;
+        };
+        old.handle.fade_out(fade);
+        new.handle.fade_in(fade);
+        if let Some((gone, _)) = self.fading.replace((old, position + fade)) {
+            gone.handle.cancel();
+        }
+        self.current = Some(new);
+        self.apply_pause();
+    }
+
     /// Notices songs starting, finishing and failing.
     fn watch(&mut self) {
+        self.crossfade();
         if let Some(current) = &mut self.current
             && !current.announced
             && current.handle.started()
@@ -440,6 +527,9 @@ impl Worker {
                 self.current = self.next.take();
                 if self.current.is_none() {
                     self.emit(Event::Ended(token));
+                } else {
+                    // One waiting for a crossfade that didn't happen starts now.
+                    self.apply_pause();
                 }
             }
         }
@@ -463,7 +553,47 @@ impl Worker {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
+
+    fn tone(token: u64) -> Track {
+        Track {
+            token,
+            open: source::tests::tone(6),
+            gain: 1.0,
+            live: false,
+            server_seek: false,
+            start_ms: 0,
+            duration_ms: Some(6000),
+        }
+    }
+
+    /// Plays two quiet six second tones with a two second crossfade, and watches the hand over.
+    #[test]
+    #[ignore = "plays sound, so it needs a sound device"]
+    fn the_next_song_takes_over_when_the_crossfade_begins() {
+        let engine = Engine::new(5, "", 2000);
+        engine.load(tone(1));
+        engine.preload(tone(2));
+        let started = Instant::now();
+        let (mut handed_over, mut position, mut ended) = (None, 0, false);
+        while started.elapsed() < Duration::from_secs(20) && !ended {
+            let status = engine.status();
+            if status.token == Some(2) && handed_over.is_none() {
+                handed_over = Some(started.elapsed());
+                position = status.position_ms;
+            }
+            ended = engine.events().contains(&Event::Ended(2));
+            thread::sleep(Duration::from_millis(20));
+        }
+        let handed_over = handed_over.expect("the second song never became current").as_secs_f32();
+        assert!((3.5..4.8).contains(&handed_over), "handed over at {handed_over} seconds");
+        assert!(position < 1500, "the second song was already {position} ms in");
+        assert!(ended, "the second song never finished");
+        // Together they last the six seconds of one, then the four of the other that it overlapped.
+        assert!(started.elapsed().as_secs_f32() < 11.5);
+    }
 
     #[test]
     fn volume_curve_covers_silence_to_full() {

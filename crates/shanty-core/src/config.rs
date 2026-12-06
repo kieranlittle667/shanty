@@ -52,6 +52,8 @@ pub struct Settings {
     /// Kilobits a second to ask the server to transcode to; 0 plays original files.
     pub max_bit_rate: u32,
     pub replay_gain: ReplayGainMode,
+    /// Seconds songs overlap at a change; 0 plays them one straight after another.
+    pub crossfade_seconds: u32,
     pub scrobble: bool,
     /// Save the play queue on the server, so another device can carry on.
     pub sync_queue: bool,
@@ -81,6 +83,7 @@ impl Default for Settings {
             volume: 80,
             max_bit_rate: 0,
             replay_gain: ReplayGainMode::Off,
+            crossfade_seconds: 0,
             scrobble: true,
             sync_queue: true,
             announce_tracks: false,
