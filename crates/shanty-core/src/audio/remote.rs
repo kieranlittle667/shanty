@@ -425,6 +425,8 @@ impl Worker {
             return;
         }
         let offset_ms = self.current.as_ref().map_or(0, |c| c.offset_ms);
+        // Until this song is playing, the player's position is still that of what came before.
+        let heard = if seen_playing { position.and_then(|p| p.position_ms).unwrap_or(0) } else { 0 };
         let waiting = !seen_playing || state == TransportState::Transitioning;
         let status = Status {
             state: if self.paused || state == TransportState::Paused {
@@ -435,7 +437,7 @@ impl Worker {
                 State::Playing
             },
             token: Some(token),
-            position_ms: position.and_then(|p| p.position_ms).unwrap_or(0) + offset_ms,
+            position_ms: heard + offset_ms,
         };
         *self.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
     }
