@@ -35,6 +35,7 @@ This software is based in part on the work of the Independent JPEG Group.
 ## Network and security
 
 * [ureq](https://github.com/algesten/ureq) and [rustls](https://github.com/rustls/rustls): HTTP and TLS
+* [quick-xml](https://github.com/tafia/quick-xml): reading what network players send, MIT
 * [keyring](https://github.com/open-source-cooperative/keyring-rs): the system's credential store
 * [Minisign](https://jedisct1.github.io/minisign/) and [minisign-verify](https://github.com/jedisct1/rust-minisign-verify): signatures on updates
 

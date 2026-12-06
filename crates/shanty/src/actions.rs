@@ -83,6 +83,7 @@ actions! {
     SpeakTime = Playback, "Say the &time", "Ctrl+T";
     Lyrics = Playback, "&Lyrics…", "Ctrl+L";
     BookmarkHere = Playback, "Bookmar&k this position…", "Ctrl+B";
+    PlayOn = Playback, "Play on &another device…", "Ctrl+Shift+O";
     SleepTimer = Playback, "Slee&p timer…", "";
     ClearQueue = Playback, "&Clear the queue", "";
     SaveQueue = Playback, "Sa&ve the queue as a playlist…", "";
