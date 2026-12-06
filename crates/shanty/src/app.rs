@@ -939,6 +939,7 @@ impl App {
                     on
                 };
                 self.say(if on { "Shuffle on" } else { "Shuffle off" });
+                self.queue_shown_changed();
                 self.update_now();
             }
             A::Repeat => {
