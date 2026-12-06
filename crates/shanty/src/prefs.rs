@@ -256,16 +256,19 @@ fn choose_player(app: &Rc<App>, players: Vec<Renderer>) {
     let name = clean(&renderer.name);
     app.say(&format!("Connecting to {name}…"));
     let app = Rc::clone(app);
-    tasks::spawn(move || RemoteEngine::connect(renderer), move |result| match result {
-        Ok(engine) => {
-            let settings = app.state.borrow().settings.clone();
-            app.state.borrow_mut().player.use_remote(engine, &settings);
-            app.say(&format!("Playing on {name}"));
-            app.update_now();
-            app.queue_shown_changed();
-        }
-        Err(why) => app.alert(&format!("Couldn't play on {name}. {why}")),
-    });
+    tasks::spawn(
+        move || RemoteEngine::connect(renderer),
+        move |result| match result {
+            Ok(engine) => {
+                let settings = app.state.borrow().settings.clone();
+                app.state.borrow_mut().player.use_remote(engine, &settings);
+                app.say(&format!("Playing on {name}"));
+                app.update_now();
+                app.queue_shown_changed();
+            }
+            Err(why) => app.alert(&format!("Couldn't play on {name}. {why}")),
+        },
+    );
 }
 
 pub fn sleep_timer(app: &Rc<App>) {

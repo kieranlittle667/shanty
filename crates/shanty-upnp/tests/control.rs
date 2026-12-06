@@ -26,7 +26,8 @@ fn a_song_goes_from_the_relay_to_the_player_and_plays() {
 
     let relay = Relay::start(renderer.address).expect("relay");
     let audio: &'static [u8] = &[7u8; 5000];
-    let open: Open = Arc::new(move || Ok(Body { reader: Box::new(Cursor::new(audio)), length: Some(audio.len() as u64) }));
+    let open: Open =
+        Arc::new(move || Ok(Body { reader: Box::new(Cursor::new(audio)), length: Some(audio.len() as u64) }));
     let url = relay.publish("audio/flac", "flac", open).unwrap();
     let meta = Metadata { title: "Song & Dance".into(), content_type: "audio/flac".into(), ..Metadata::default() };
 

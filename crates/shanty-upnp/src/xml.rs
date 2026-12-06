@@ -115,7 +115,8 @@ mod tests {
 
     #[test]
     fn reads_text_with_entities_and_namespaces() {
-        let nodes = elements(r#"<?xml version="1.0"?><a:r xmlns:a="x"><n>Kitchen &amp; Den &#233;</n><e/></a:r>"#).unwrap();
+        let nodes =
+            elements(r#"<?xml version="1.0"?><a:r xmlns:a="x"><n>Kitchen &amp; Den &#233;</n><e/></a:r>"#).unwrap();
         let n = nodes.iter().find(|n| n.name() == "n").unwrap();
         assert_eq!(n.text, "Kitchen & Den é");
         assert_eq!(n.path, ["r", "n"]);

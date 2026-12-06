@@ -8,11 +8,11 @@
 //! Everything here is blocking, and only talks to addresses on the local network.
 
 mod didl;
+mod error;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
-mod error;
-mod renderer;
 mod relay;
+mod renderer;
 mod ssdp;
 mod xml;
 

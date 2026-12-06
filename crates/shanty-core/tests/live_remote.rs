@@ -3,7 +3,7 @@
 //! loud and records nothing). Skipped unless `SHANTY_LIVE_CONFIG_DIR` names a settings folder that
 //! has a server with its password saved.
 
-use std::{env, path::PathBuf, sync::Arc, thread, time::Duration};
+use std::{env, path::{Path, PathBuf}, sync::Arc, thread, time::Duration};
 
 use shanty_api::{Auth, ServerUrl, StreamOptions, Subsonic, Zeroizing, models::Song};
 use shanty_core::{
@@ -16,13 +16,15 @@ use shanty_upnp::{
     fake::{Config, Fake},
 };
 
-fn sign_in(dir: &PathBuf) -> Arc<Subsonic> {
+fn sign_in(dir: &Path) -> Arc<Subsonic> {
     let settings = Settings::load(dir);
     let server = settings.active().expect("a server in the settings").clone();
     let secret = secrets::load(&server.id).expect("the keychain").expect("a saved password");
     let url = ServerUrl::parse(&server.url, server.allow_insecure).expect("the server address");
     let auth = match server.auth {
-        AuthKind::Token => Auth::Token { username: server.username.clone(), password: Zeroizing::new(secret.to_string()) },
+        AuthKind::Token => {
+            Auth::Token { username: server.username.clone(), password: Zeroizing::new(secret.to_string()) }
+        }
         AuthKind::LegacyPassword => {
             Auth::Password { username: server.username.clone(), password: Zeroizing::new(secret.to_string()) }
         }

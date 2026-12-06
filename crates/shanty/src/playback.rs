@@ -342,7 +342,16 @@ impl Player {
         let address = station.stream_url.clone();
         let open: Opener = Arc::new(move |_| public::open_radio(&address));
         let token = self.token();
-        let track = Track { token, open, gain: 1.0, live: true, server_seek: false, start_ms: 0, duration_ms: None, about: About::default() };
+        let track = Track {
+            token,
+            open,
+            gain: 1.0,
+            live: true,
+            server_seek: false,
+            start_ms: 0,
+            duration_ms: None,
+            about: About::default(),
+        };
         let loaded = Loaded { token, key: None, what: Playing::Radio(station), converted: true };
         self.begin(track, loaded);
         // A station isn't part of the queue.

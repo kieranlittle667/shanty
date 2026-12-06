@@ -102,7 +102,8 @@ pub fn parse_time(text: &str) -> Option<u64> {
     }
     let (seconds, fraction) = s.split_once('.').unwrap_or((s, ""));
     let fraction: String = fraction.chars().take(3).collect();
-    let millis = if fraction.is_empty() { 0 } else { fraction.parse::<u64>().ok()? * 10u64.pow(3 - fraction.len() as u32) };
+    let millis =
+        if fraction.is_empty() { 0 } else { fraction.parse::<u64>().ok()? * 10u64.pow(3 - fraction.len() as u32) };
     let total = h.parse::<u64>().ok()? * 3600 + m.parse::<u64>().ok()? * 60 + seconds.parse::<u64>().ok()?;
     Some(total * 1000 + millis)
 }
@@ -125,7 +126,10 @@ impl Renderer {
         }
         let nodes = elements(&read(response, DESCRIPTION_LIMIT)?)?;
         let top = |name: &str| {
-            nodes.iter().find(|n| n.path.len() == 3 && n.path[1] == "device" && n.name() == name).map(|n| n.text.clone())
+            nodes
+                .iter()
+                .find(|n| n.path.len() == 3 && n.path[1] == "device" && n.name() == name)
+                .map(|n| n.text.clone())
         };
         let mut services: Vec<(String, Option<String>)> = Vec::new();
         for node in nodes.iter().filter(|n| n.path.iter().any(|p| p == "service")) {
@@ -150,7 +154,8 @@ impl Renderer {
             }
             Ok(Some(Service { kind, url }))
         };
-        let transport = find(":AVTransport:")?.ok_or_else(|| Error::Invalid("it can't play audio sent to it".into()))?;
+        let transport =
+            find(":AVTransport:")?.ok_or_else(|| Error::Invalid("it can't play audio sent to it".into()))?;
         let rendering = find(":RenderingControl:")?;
         // Sonos gives the room a speaker is in separately, and a friendly name that is mostly its
         // address and serial number.

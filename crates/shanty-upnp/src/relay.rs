@@ -220,10 +220,8 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             return reply(&mut stream, "502 Bad Gateway", &[]);
         }
     };
-    let mut headers = vec![
-        ("Content-Type", item.content_type.clone()),
-        ("transferMode.dlna.org", "Streaming".to_owned()),
-    ];
+    let mut headers =
+        vec![("Content-Type", item.content_type.clone()), ("transferMode.dlna.org", "Streaming".to_owned())];
     let mut status = "200 OK";
     let mut skip = 0;
     match body.length {
@@ -235,7 +233,11 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             ));
             match range_start(&lines) {
                 Some(start) if start >= length => {
-                    return reply(&mut stream, "416 Range Not Satisfiable", &[("Content-Range", format!("bytes */{length}"))]);
+                    return reply(
+                        &mut stream,
+                        "416 Range Not Satisfiable",
+                        &[("Content-Range", format!("bytes */{length}"))],
+                    );
                 }
                 Some(start) if start > 0 => {
                     status = "206 Partial Content";

@@ -209,7 +209,11 @@ impl Worker {
         let content_type = if track.server_seek || track.live { "audio/mpeg" } else { mime_for(&track.about.suffix) };
         let url = self
             .relay
-            .publish(content_type, if track.server_seek || track.live { "mp3" } else { &track.about.suffix }, open_for(&track, offset_ms / 1000))
+            .publish(
+                content_type,
+                if track.server_seek || track.live { "mp3" } else { &track.about.suffix },
+                open_for(&track, offset_ms / 1000),
+            )
             .map_err(|e| e.to_string())?;
         let meta = Metadata {
             title: track.about.title.clone(),
@@ -221,7 +225,19 @@ impl Worker {
         let didl = meta.didl(&url);
         let key = url.rsplit('/').next().unwrap_or_default().split('.').next().unwrap_or_default().to_owned();
         let seek_after = (!by_server && !track.live && start_ms > 0).then_some(start_ms);
-        Ok((Item { track, url, key, offset_ms, announced: false, seen_playing: false, since: Instant::now(), seek_after }, didl))
+        Ok((
+            Item {
+                track,
+                url,
+                key,
+                offset_ms,
+                announced: false,
+                seen_playing: false,
+                since: Instant::now(),
+                seek_after,
+            },
+            didl,
+        ))
     }
 
     fn drop_item(&self, item: Option<Item>) {
@@ -372,7 +388,11 @@ impl Worker {
             if state == TransportState::Playing {
                 current.seen_playing = true;
             }
-            (current.seen_playing, current.since.elapsed(), current.seek_after.take_if(|_| state == TransportState::Playing))
+            (
+                current.seen_playing,
+                current.since.elapsed(),
+                current.seek_after.take_if(|_| state == TransportState::Playing),
+            )
         }) else {
             return;
         };

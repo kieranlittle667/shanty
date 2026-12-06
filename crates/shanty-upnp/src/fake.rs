@@ -104,12 +104,8 @@ impl Fake {
     pub fn start(config: Config) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
         let port = listener.local_addr().expect("an address").port();
-        let state = Arc::new(Mutex::new(State {
-            config: Some(config),
-            state: "STOPPED",
-            volume: 30,
-            ..State::default()
-        }));
+        let state =
+            Arc::new(Mutex::new(State { config: Some(config), state: "STOPPED", volume: 30, ..State::default() }));
         let serving = Arc::clone(&state);
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -185,7 +181,8 @@ fn handle(mut stream: TcpStream, shared: &Arc<Mutex<State>>, port: u16) -> std::
     let length: usize = header("content-length").and_then(|l| l.parse().ok()).unwrap_or(0);
     let mut body = vec![0u8; length];
     stream.read_exact(&mut body)?;
-    let action = header("soapaction").unwrap_or_default().trim_matches('"').rsplit('#').next().unwrap_or_default().to_owned();
+    let action =
+        header("soapaction").unwrap_or_default().trim_matches('"').rsplit('#').next().unwrap_or_default().to_owned();
     let nodes = elements(&String::from_utf8_lossy(&body)).unwrap_or_default();
     let arg = |name: &str| nodes.iter().find(|n| n.name() == name).map(|n| n.text.clone()).unwrap_or_default();
     let mut state = lock(shared);
@@ -259,10 +256,18 @@ fn handle(mut stream: TcpStream, shared: &Arc<Mutex<State>>, port: u16) -> std::
             state.calls.push(format!("SetVolume {volume}"));
         }
         _ => {
-            return respond(&mut stream, "500 Internal Server Error", &envelope("<s:Fault><detail><UPnPError><errorCode>401</errorCode></UPnPError></detail></s:Fault>"));
+            return respond(
+                &mut stream,
+                "500 Internal Server Error",
+                &envelope("<s:Fault><detail><UPnPError><errorCode>401</errorCode></UPnPError></detail></s:Fault>"),
+            );
         }
     }
     drop(state);
     thread::sleep(Duration::from_millis(1));
-    respond(&mut stream, "200 OK", &envelope(&format!("<u:{action}Response xmlns:u=\"{service}\">{out}</u:{action}Response>")))
+    respond(
+        &mut stream,
+        "200 OK",
+        &envelope(&format!("<u:{action}Response xmlns:u=\"{service}\">{out}</u:{action}Response>")),
+    )
 }
