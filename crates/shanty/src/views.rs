@@ -15,6 +15,8 @@ pub const PAGE: u32 = 500;
 pub enum View {
     /// The play queue, filled from the player rather than the server.
     Queue,
+    /// What has been played, also from the player.
+    History,
     Artists,
     Artist {
         id: String,
@@ -97,6 +99,7 @@ pub enum View {
 pub fn sections(administrator: bool) -> Vec<(&'static str, View)> {
     let mut list = vec![
         ("Queue", View::Queue),
+        ("History", View::History),
         ("Artists", View::Artists),
         ("Albums", View::AlbumsMenu),
         ("Playlists", View::Playlists),
@@ -149,6 +152,7 @@ impl View {
     pub fn title(&self) -> String {
         match self {
             Self::Queue => "Queue".into(),
+            Self::History => "History".into(),
             Self::Artists => "Artists".into(),
             Self::Artist { name, .. } => format!("Albums by {name}"),
             Self::AlbumsMenu => "Albums".into(),
@@ -211,7 +215,7 @@ impl View {
     pub fn load(&self, api: &Subsonic, native: Option<&Native>, offset: u32) -> Result<Loaded> {
         match self {
             // Filled by the window.
-            Self::Queue => all(Vec::new()),
+            Self::Queue | Self::History => all(Vec::new()),
             Self::Artists => all(api.get_artists(None)?.into_iter().map(Item::Artist).collect()),
             Self::Artist { id, name } => {
                 let artist = api.get_artist(id)?;

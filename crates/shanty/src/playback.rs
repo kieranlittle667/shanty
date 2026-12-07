@@ -14,7 +14,7 @@ use shanty_api::{
 use shanty_core::{
     audio::{About, Engine, Event, Opener, Playback, State, Track, remote::RemoteEngine},
     config::{ReplayGainMode, Settings},
-    queue::Queue,
+    queue::{History, Queue},
 };
 
 /// File types the built-in decoders play. Anything else is converted by the server.
@@ -78,6 +78,7 @@ pub struct Player {
     /// This computer's volume, kept while another device has its own.
     local_volume: u8,
     pub queue: Queue,
+    pub history: History,
     api: Option<Arc<Subsonic>>,
     current: Option<Loaded>,
     next: Option<Loaded>,
@@ -164,6 +165,7 @@ impl Player {
             target: None,
             local_volume: settings.volume,
             queue: Queue::default(),
+            history: History::default(),
             api: None,
             current: None,
             next: None,
@@ -193,6 +195,7 @@ impl Player {
     pub fn set_server(&mut self, api: Option<Arc<Subsonic>>) {
         self.stop();
         self.queue.clear();
+        self.history.clear();
         self.unsaved = false;
         self.api = api;
     }
@@ -319,8 +322,18 @@ impl Player {
         }
     }
 
+    /// Puts the current song in the history, as something else is taking its place.
+    fn remember(&mut self) {
+        if let Some(Loaded { key: Some(_), what: Playing::Song(song), .. }) = &self.current {
+            self.history.add(song.clone());
+        }
+    }
+
     fn begin(&mut self, track: Track, loaded: Loaded) {
         self.report("stopped");
+        if self.current.as_ref().is_some_and(|c| c.key != loaded.key) {
+            self.remember();
+        }
         self.engine.load(track);
         self.current = Some(loaded);
         self.next = None;
@@ -501,6 +514,10 @@ impl Player {
         }
         // The engine moved on to what was readied.
         if self.next.as_ref().is_some_and(|n| Some(n.token) == status.token) {
+            // Repeating one song isn't playing something new.
+            if self.current.as_ref().map(|c| c.key) != self.next.as_ref().map(|n| n.key) {
+                self.remember();
+            }
             self.current = self.next.take();
             if let Some(key) = self.current.as_ref().and_then(|c| c.key) {
                 self.queue.select(key);
@@ -592,6 +609,7 @@ impl Player {
                     self.sleep = Sleep::Off;
                     // Line up the following song, ready for the user to carry on.
                     self.queue.skip(true);
+                    self.remember();
                     self.engine.stop();
                     self.current = None;
                     notices.push(Notice::Message("Sleep timer: stopped after the song.".into()));
@@ -602,6 +620,7 @@ impl Player {
                 match (!radio).then(|| self.queue.upcoming()).flatten() {
                     Some(key) => self.play_entry(key, settings, 0),
                     None => {
+                        self.remember();
                         self.engine.stop();
                         self.current = None;
                         self.unsaved = true;
@@ -618,6 +637,7 @@ impl Player {
                 // The engine only reports a song it has reached, so a failure of the one readied
                 // means it has already moved on to it.
                 if self.next.as_ref().is_some_and(|n| n.token == token) {
+                    self.remember();
                     self.current = self.next.take();
                     if let Some(key) = self.current.as_ref().and_then(|c| c.key) {
                         self.queue.select(key);

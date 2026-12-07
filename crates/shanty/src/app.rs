@@ -102,6 +102,7 @@ pub struct App {
     now: ListBox,
     live: StaticText,
     play: Button,
+    volume: Slider,
     pub state: RefCell<State>,
     /// Counts connections, so work for an old one stops.
     connection: Arc<AtomicU64>,
@@ -213,6 +214,13 @@ impl App {
         let previous = Button::builder(&panel).with_label("Previous song").build();
         let play = Button::builder(&panel).with_label("Play").build();
         let next = Button::builder(&panel).with_label("Next song").build();
+        let volume_label = StaticText::builder(&panel).with_label("Volume").build();
+        let volume = Slider::builder(&panel)
+            .with_value(i32::from(settings.volume))
+            .with_size(panel.from_dip(Size::new(180, -1)))
+            .with_natural_keys(true)
+            .build();
+        volume.set_name("Volume");
         let live = StaticText::builder(&panel).with_label("").build();
         live_region::set_live_region(&live);
 
@@ -230,6 +238,8 @@ impl App {
         for button in [&previous, &play, &next] {
             buttons.add(button, 0, SizerFlag::Right, gap);
         }
+        buttons.add(&volume_label, 0, SizerFlag::AlignCenterVertical | SizerFlag::Right, gap);
+        buttons.add(&volume, 0, SizerFlag::Right, gap);
         buttons.add(&live, 1, SizerFlag::Expand, 0);
         let all = BoxSizer::builder(Orientation::Vertical).build();
         all.add_sizer(&top, 1, SizerFlag::Expand | SizerFlag::All, gap);
@@ -249,6 +259,7 @@ impl App {
             now,
             live,
             play,
+            volume,
             state: RefCell::new(State {
                 settings,
                 dir,
@@ -342,6 +353,23 @@ impl App {
         previous.on_click(|_| with_app(|app| app.run(Action::Previous)));
         self.play.on_click(|_| with_app(|app| app.run(Action::PlayPause)));
         next.on_click(|_| with_app(|app| app.run(Action::Next)));
+        self.volume.on_slider(|_| {
+            with_app(|app| {
+                // The screen reader reads the slider, so nothing more is said.
+                let value = u8::try_from(app.volume.value().clamp(0, 100)).unwrap_or(0);
+                app.set_volume(value);
+                app.update_now();
+            });
+        });
+    }
+
+    fn set_volume(&self, volume: u8) {
+        let state = &mut *self.state.borrow_mut();
+        state.player.set_volume(volume);
+        // Another device's volume isn't this computer's.
+        if state.player.target().is_none() {
+            state.settings.volume = state.player.volume;
+        }
     }
 
     /// Starts the timer that follows playback. Closing the window stops it.
@@ -626,8 +654,8 @@ impl App {
         let title = clean(&view.title());
         self.heading.set_label(&title.replace('&', "&&"));
         self.list.set_name(&title);
-        if view == View::Queue {
-            self.show_items(self.queue_items(), self.saved_selection(), speak);
+        if let Some(items) = self.player_items(&view) {
+            self.show_items(items, self.saved_selection(), speak);
             return;
         }
         let Some(api) = api else {
@@ -768,14 +796,21 @@ impl App {
 
     fn queue_items(&self) -> Vec<Item> {
         let state = self.state.borrow();
-        let current = state.player.queue.current().map(|e| e.key);
-        let items: Vec<Item> = state
-            .player
-            .queue
-            .entries()
-            .iter()
+        let queue = &state.player.queue;
+        let current = queue.current().map(|e| e.key);
+        let limit = match state.settings.queue_shown {
+            0 => usize::MAX,
+            n => n as usize,
+        };
+        let mut items: Vec<Item> = queue
+            .up_next()
+            .take(limit)
             .map(|e| Item::Queued { key: e.key, song: e.song.clone(), current: Some(e.key) == current })
             .collect();
+        let more = queue.up_next().count() - items.len();
+        if more > 0 {
+            items.push(Item::Note(format!("{} after these", count(more as i64, "more song", "more songs"))));
+        }
         if items.is_empty() {
             vec![Item::Note("The queue is empty. Press Enter on a song or album to play it.".into())]
         } else {
@@ -783,10 +818,49 @@ impl App {
         }
     }
 
-    /// Redraws the queue if it is what the list shows.
+    fn history_items(&self) -> Vec<Item> {
+        let state = self.state.borrow();
+        let items: Vec<Item> =
+            state.player.history.entries().map(|e| Item::Played { key: e.key, song: e.song.clone() }).collect();
+        if items.is_empty() { vec![Item::Note("Nothing has been played yet.".into())] } else { items }
+    }
+
+    /// The rows of a view the player fills, rather than the server.
+    fn player_items(&self, view: &View) -> Option<Vec<Item>> {
+        match view {
+            View::Queue => Some(self.queue_items()),
+            View::History => Some(self.history_items()),
+            _ => None,
+        }
+    }
+
+    /// Redraws the queue or history if it is what the list shows.
     pub fn queue_shown_changed(&self) {
-        if self.view() == View::Queue {
-            self.show_items(self.queue_items(), Select::Keep, false);
+        if let Some(items) = self.player_items(&self.view()) {
+            self.show_items(items, Select::Keep, false);
+        }
+    }
+
+    /// Says what happened and which row the list is now on.
+    pub fn say_selected(&self, what: &str) {
+        match self.list.selected_label() {
+            Some(row) => self.say(&format!("{what}. {row}")),
+            None => self.say(what),
+        }
+    }
+
+    /// Opens the queue on the song that is playing.
+    fn go_to_current(self: &Rc<Self>) {
+        let current = self.state.borrow().player.queue.current().map(|e| e.key);
+        let Some(key) = current else {
+            self.say("There is no song in the queue to go to.");
+            return;
+        };
+        self.go_to(&View::Queue);
+        self.queue_shown_changed();
+        self.select(&format!("queued:{key}"));
+        if let Some(row) = self.list.selected_label() {
+            self.say(&row);
         }
     }
 
@@ -911,20 +985,15 @@ impl App {
             A::SeekTo => commands::seek_to(self),
             A::VolumeUp | A::VolumeDown => {
                 let volume = {
-                    let state = &mut *self.state.borrow_mut();
+                    let state = self.state.borrow();
                     let step = state.settings.volume_step;
-                    let volume = if action == A::VolumeUp {
-                        state.player.volume.saturating_add(step)
+                    if action == A::VolumeUp {
+                        state.player.volume.saturating_add(step).min(100)
                     } else {
                         state.player.volume.saturating_sub(step)
-                    };
-                    state.player.set_volume(volume);
-                    // Another device's volume isn't this computer's.
-                    if state.player.target().is_none() {
-                        state.settings.volume = state.player.volume;
                     }
-                    state.player.volume
                 };
+                self.set_volume(volume);
                 self.say(&format!("Volume {volume}"));
                 self.update_now();
             }
@@ -941,8 +1010,13 @@ impl App {
                     state.player.queue_changed();
                     on
                 };
-                self.say(if on { "Shuffle on" } else { "Shuffle off" });
                 self.queue_shown_changed();
+                let what = if on { "Shuffle on" } else { "Shuffle off" };
+                if self.view() == View::Queue {
+                    self.say_selected(what);
+                } else {
+                    self.say(what);
+                }
                 self.update_now();
             }
             A::Repeat => {
@@ -957,6 +1031,7 @@ impl App {
                     Repeat::All => "Repeat the queue",
                     Repeat::One => "Repeat this song",
                 });
+                self.queue_shown_changed();
                 self.update_now();
             }
             A::SpeakTrack => {
@@ -1007,7 +1082,7 @@ impl App {
             A::NextPane => {
                 if self.sections.has_focus() {
                     self.list.set_focus();
-                } else if self.now.has_focus() || self.play.has_focus() {
+                } else if self.now.has_focus() || self.play.has_focus() || self.volume.has_focus() {
                     self.sections.set_focus();
                 } else {
                     self.now.set_focus();
@@ -1015,6 +1090,8 @@ impl App {
             }
             A::FocusList => self.list.set_focus(),
             A::GoQueue => self.go_to(&View::Queue),
+            A::GoHistory => self.go_to(&View::History),
+            A::GoCurrent => self.go_to_current(),
             A::GoArtists => self.go_to(&View::Artists),
             A::GoAlbums => self.go_to(&View::AlbumsMenu),
             A::GoPlaylists => self.go_to(&View::Playlists),
@@ -1091,6 +1168,10 @@ impl App {
 
     /// Brings the "now playing" lines, the title and the media controls up to date.
     pub fn update_now(&self) {
+        let volume = i32::from(self.state.borrow().player.volume);
+        if self.volume.value() != volume {
+            self.volume.set_value(volume);
+        }
         let (lines, title, playing, media) = {
             let mut state = self.state.borrow_mut();
             let status = state.player.state();
