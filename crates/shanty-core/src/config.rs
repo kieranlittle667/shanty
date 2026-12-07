@@ -67,6 +67,8 @@ pub struct Settings {
     pub download_folder: String,
     pub seek_step_seconds: u32,
     pub volume_step: u8,
+    /// How many songs the queue lists, counting the current one; 0 lists them all.
+    pub queue_shown: u32,
     pub log_level: String,
     /// Shortcuts the user changed, by action name. An empty string means unbound.
     pub shortcuts: BTreeMap<String, String>,
@@ -95,6 +97,7 @@ impl Default for Settings {
             download_folder: String::new(),
             seek_step_seconds: 10,
             volume_step: 5,
+            queue_shown: 100,
             log_level: "warn".into(),
             shortcuts: BTreeMap::new(),
             window: None,

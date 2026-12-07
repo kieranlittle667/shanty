@@ -59,7 +59,7 @@ For a new Navidrome installation with no users, choose **Set up a brand new Navi
 
 The main window contains:
 
-1. **Sections**: Queue, Artists, Albums, Playlists, Songs, Genres, Starred, Folders, Internet radio, Podcasts, Bookmarks, Shares, Now playing and Jukebox. Administrators also get Administration.
+1. **Sections**: Queue, History, Artists, Albums, Playlists, Songs, Genres, Starred, Folders, Internet radio, Podcasts, Bookmarks, Shares, Now playing and Jukebox. Administrators also get Administration.
 2. **The list**: whatever is open in the chosen section.
 3. **Now playing**: the song, artist, album, and the shuffle, repeat and volume settings, one per line.
 4. **Previous song**, **Play** and **Next song** buttons.
@@ -87,6 +87,7 @@ These are the default shortcuts. Change them from File > Keyboard shortcuts. On 
 | Search | Ctrl+F | Command+F |
 | Focus the list | Ctrl+Shift+L | Command+Shift+L |
 | Queue | Ctrl+Shift+K | Command+Shift+K |
+| Go to the playing song | Ctrl+Shift+G | Command+Shift+G |
 | Artists | Ctrl+Shift+T | Command+Shift+T |
 | Albums | Ctrl+Shift+U | Command+Shift+U |
 | Playlists | Ctrl+Shift+P | Command+Shift+P |
@@ -181,7 +182,10 @@ How it works: the player cannot sign in to your server, so Shanty fetches each s
 ## Queue
 
 - Press Ctrl+E on an item to add it to the end of the queue, or Ctrl+Shift+Enter to play it next.
-- Press Ctrl+Shift+K to open the queue. Select a song and use Delete to remove it or Alt+Up and Alt+Down to change its position.
+- Press Ctrl+Shift+K to open the queue. It lists the playing song, then what comes next. Select a song and use Delete to remove it or Alt+Up and Alt+Down to change its position. After removing a song, Shanty says which one you're now on.
+- Press Ctrl+Shift+G to go to the playing song from anywhere.
+- **History**, below Queue in the sections list, lists what you've played, most recent first. Press Enter to play one again without losing the queue. It's cleared when you close Shanty.
+- The queue shows 100 songs and says how many more follow. All of them still play. Change the number with **Songs shown in the queue** in Settings.
 - Shuffle (Ctrl+U) reorders the queue, as Apple Music does: the song playing stays first and the rest follow at random, so the queue lists the songs in the order they will play. Turning it off puts the songs back in their original order. Songs you add while it is on are put back in their place too.
 - Open Playback > Clear the queue to remove all queued songs, or Playback > Save the queue as a playlist to keep it as a playlist.
 
@@ -241,7 +245,8 @@ Open File > Settings (Ctrl+,). The available settings are:
 * **Ask before deleting**: request confirmation before deletion.
 * **Check for updates when Shanty starts**, shown only in copies that can update.
 * **Seek step in seconds**: defaults to 10 seconds; valid values are 1–600.
-* **Volume step in percent**: defaults to 5%; valid values are 1–50.
+* **Volume step in percent**: how far Ctrl+Up and Ctrl+Down move; defaults to 5%, valid values are 1–50. The **Volume** slider next to the playback buttons moves in steps of 1% with the arrow keys and 10% with Page Up and Page Down.
+* **Songs shown in the queue**: 25 to 1000, or all of them. Defaults to 100.
 * **Download folder**: leave blank to use the Shanty folder in Downloads.
 * **Log detail**: Off, Errors, Warnings, Information or Debugging.
 * **Use keyboard shortcuts from any program**: Windows only; enables the global shortcuts described below.

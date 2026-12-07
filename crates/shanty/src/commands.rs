@@ -54,7 +54,8 @@ pub fn applies(action: Action, item: &Item, view: &View, state: &State) -> bool 
         }
         A::UserLibraries => record("user") && native,
         A::Delete => {
-            matches!(item, Item::Queued { .. } | Item::Radio(_) | Item::Share(_) | Item::Bookmark(_))
+            matches!(item, Item::Queued { .. } | Item::Played { .. } | Item::Radio(_))
+                || matches!(item, Item::Share(_) | Item::Bookmark(_))
                 || matches!(item, Item::Playlist(p) if !p.readonly || native)
                 || matches!(item, Item::Channel(_) | Item::Episode(_) | Item::User(_))
                 || (matches!(item, Item::Entry { .. }) && (own_playlist_view || in_jukebox))
@@ -317,6 +318,7 @@ fn open(app: &Rc<App>, item: &Item) {
         Item::Song(_)
         | Item::Episode(_)
         | Item::Queued { .. }
+        | Item::Played { .. }
         | Item::Entry { .. }
         | Item::Radio(_)
         | Item::Bookmark(_) => {
@@ -339,6 +341,21 @@ fn play_now(app: &Rc<App>, item: &Item) {
             {
                 let state = &mut *app.state.borrow_mut();
                 state.player.play_entry(*key, &state.settings, 0);
+            }
+            app.update_now();
+            app.queue_shown_changed();
+            // With announcements on, the new song is spoken anyway.
+            if !app.state.borrow().settings.announce_tracks {
+                app.say_selected("Playing");
+            }
+        }
+        // Played again from the history, without losing what is waiting.
+        Item::Played { song, .. } => {
+            {
+                let state = &mut *app.state.borrow_mut();
+                if let Some(key) = state.player.queue.play_next(vec![song.clone()]) {
+                    state.player.play_entry(key, &state.settings, 0);
+                }
             }
             app.update_now();
             app.queue_shown_changed();
@@ -727,7 +744,13 @@ fn delete(app: &Rc<App>, item: &Item) {
         }
         app.queue_shown_changed();
         app.update_now();
-        app.say("Removed from the queue");
+        app.say_selected("Removed");
+        return;
+    }
+    if let Item::Played { key, .. } = item {
+        app.state.borrow_mut().player.history.remove(*key);
+        app.queue_shown_changed();
+        app.say_selected("Removed");
         return;
     }
     let Some(api) = app.api() else { return };
@@ -807,15 +830,21 @@ fn move_row(app: &Rc<App>, item: &Item, down: bool) {
         Item::Queued { key, .. } => {
             let moved = {
                 let mut state = app.state.borrow_mut();
-                let moved = state.player.queue.move_by(*key, by);
+                let moved = state.player.queue.move_waiting(*key, by);
                 if moved {
                     state.player.queue_changed();
                 }
-                moved.then(|| state.player.queue.index_of(*key)).flatten()
+                let queue = &state.player.queue;
+                moved.then(|| queue.up_next().position(|e| e.key == *key)).flatten()
             };
             app.queue_shown_changed();
+            let current = app.state.borrow().player.queue.current().map(|e| e.key);
             match moved {
-                Some(index) => app.say(&format!("Position {}", index + 1)),
+                Some(place) => {
+                    let title = item.song().map_or("", |s| s.display_title());
+                    app.say(&format!("{title}, {place} after the playing song"));
+                }
+                None if current == Some(*key) => app.say("The playing song can't be moved"),
                 None => app.say(if down { "Already last" } else { "Already first" }),
             }
         }

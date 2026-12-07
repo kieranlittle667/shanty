@@ -137,6 +137,8 @@ actions! {
     NextPane = Go, "Next &pane", "F6";
     FocusList = Go, "Go to the &list", "Ctrl+Shift+L";
     GoQueue = Go, "&Queue", "Ctrl+Shift+K";
+    GoCurrent = Go, "Go to the playing son&g", "Ctrl+Shift+G";
+    GoHistory = Go, "&History", "";
     GoArtists = Go, "&Artists", "Ctrl+Shift+T";
     GoAlbums = Go, "A&lbums", "Ctrl+Shift+U";
     GoPlaylists = Go, "&Playlists", "Ctrl+Shift+P";

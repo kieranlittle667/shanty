@@ -20,6 +20,11 @@ pub enum Item {
     Artist(Artist),
     Album(Album),
     Song(Song),
+    /// A song in the history, by its history key.
+    Played {
+        key: u64,
+        song: Song,
+    },
     /// A song in the play queue, by its queue key.
     Queued {
         key: u64,
@@ -137,6 +142,7 @@ impl Item {
             Self::Album(a) => ("album", a.id.clone()),
             Self::Song(s) => ("song", s.id.clone()),
             Self::Queued { key, .. } => ("queued", key.to_string()),
+            Self::Played { key, .. } => ("played", key.to_string()),
             Self::Entry { position, .. } => ("entry", position.to_string()),
             Self::Genre(g) => ("genre", g.value.clone()),
             Self::Playlist(p) => ("playlist", p.id.clone()),
@@ -185,7 +191,7 @@ impl Item {
                     song_label(song)
                 }
             }
-            Self::Entry { song, .. } => song_label(song),
+            Self::Played { song, .. } | Self::Entry { song, .. } => song_label(song),
             Self::Genre(g) => join(&[
                 g.value.clone(),
                 plural(g.album_count, "album", "albums"),
@@ -241,7 +247,11 @@ impl Item {
     /// The song this row is, if it is one.
     pub fn song(&self) -> Option<&Song> {
         match self {
-            Self::Song(s) | Self::Episode(s) | Self::Queued { song: s, .. } | Self::Entry { song: s, .. } => Some(s),
+            Self::Song(s)
+            | Self::Episode(s)
+            | Self::Played { song: s, .. }
+            | Self::Queued { song: s, .. }
+            | Self::Entry { song: s, .. } => Some(s),
             Self::Bookmark(b) => Some(&b.entry),
             _ => None,
         }

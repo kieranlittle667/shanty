@@ -26,6 +26,7 @@ use crate::{
 
 const BIT_RATES: [u32; 6] = [0, 320, 256, 192, 128, 96];
 const CROSSFADES: [u32; 9] = [0, 2, 3, 4, 5, 6, 8, 10, 12];
+const QUEUE_SHOWN: [u32; 7] = [25, 50, 100, 200, 500, 1000, 0];
 const LOG_LEVELS: [&str; 5] = ["off", "error", "warn", "info", "debug"];
 
 pub fn settings(app: &Rc<App>) {
@@ -70,6 +71,11 @@ pub fn settings(app: &Rc<App>) {
         text("&Volume step in percent", current.volume_step.to_string()),
         text("Download &folder (empty for Shanty in your Downloads folder)", current.download_folder.clone()),
         choice("Lo&g detail", &["Off", "Errors", "Warnings", "Information", "Debugging"], position(&current.log_level)),
+        choice(
+            "Songs sho&wn in the queue",
+            &["25", "50", "100", "200", "500", "1000", "All"],
+            QUEUE_SHOWN.iter().position(|n| *n == current.queue_shown).unwrap_or(2),
+        ),
     ];
     if cfg!(windows) {
         fields.push(check(
@@ -104,8 +110,9 @@ pub fn settings(app: &Rc<App>) {
         settings.volume_step = answers.trimmed(9).parse().unwrap_or(settings.volume_step).clamp(1, 50);
         settings.download_folder = answers.trimmed(10);
         LOG_LEVELS.get(answers.chosen(11)).copied().unwrap_or("warn").clone_into(&mut settings.log_level);
+        settings.queue_shown = QUEUE_SHOWN.get(answers.chosen(12)).copied().unwrap_or(100);
         if cfg!(windows) {
-            settings.global_hotkeys = answers.checked(12);
+            settings.global_hotkeys = answers.checked(13);
         }
         if let Some(field) = updates_field {
             settings.check_updates = answers.checked(field);
@@ -116,6 +123,7 @@ pub fn settings(app: &Rc<App>) {
         state.player.queue_changed();
     }
     app.save_settings();
+    app.queue_shown_changed();
     media::apply_hotkeys(app);
     app.say("Settings saved");
 }
