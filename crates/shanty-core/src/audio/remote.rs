@@ -291,7 +291,11 @@ impl Worker {
     }
 
     fn preload(&mut self, track: Track) {
-        if self.next.is_some() || self.no_next || self.interrupted.is_some() || self.current.as_ref().is_none_or(|c| c.track.live) {
+        if self.next.is_some()
+            || self.no_next
+            || self.interrupted.is_some()
+            || self.current.as_ref().is_none_or(|c| c.track.live)
+        {
             return;
         }
         let Ok((item, didl)) = self.item(track, 0) else {
@@ -334,8 +338,7 @@ impl Worker {
     }
 
     fn set_status(&self, state: State, token: u64, position_ms: u64) {
-        *self.status.lock().unwrap_or_else(PoisonError::into_inner) =
-            Status { state, token: Some(token), position_ms };
+        *self.status.lock().unwrap_or_else(PoisonError::into_inner) = Status { state, token: Some(token), position_ms };
     }
 
     fn stop(&mut self) {
