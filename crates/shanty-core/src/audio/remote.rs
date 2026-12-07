@@ -25,6 +25,11 @@ const POLL_STARTING: Duration = Duration::from_millis(350);
 const START_PATIENCE: Duration = Duration::from_secs(8);
 /// Failed polls in a row before the player is considered lost.
 const LOST_AFTER: u32 = 3;
+/// A player that stops further than this from the end of a song was stopped by someone, not by
+/// reaching the end.
+const END_MARGIN_MS: u64 = 10_000;
+/// How long after pausing a player may still say it is playing.
+const PAUSE_SETTLES: Duration = Duration::from_secs(3);
 
 enum Command {
     Load(Track),
@@ -63,6 +68,9 @@ impl RemoteEngine {
             current: None,
             next: None,
             paused: false,
+            paused_at: Instant::now(),
+            heard_ms: 0,
+            interrupted: None,
             lost: 0,
             reported_lost: false,
             no_next: false,
@@ -162,6 +170,11 @@ struct Worker {
     current: Option<Item>,
     next: Option<Item>,
     paused: bool,
+    paused_at: Instant,
+    /// Where the current song had got to when the player last said.
+    heard_ms: u64,
+    /// Where it was when it was stopped on the player itself, waiting to be told to carry on.
+    interrupted: Option<u64>,
     lost: u32,
     reported_lost: bool,
     /// The player refused a next song, so it needn't be asked again.
@@ -179,15 +192,23 @@ fn open_for(track: &Track, offset_s: u64) -> Open {
 impl Worker {
     fn run(mut self, commands: &Receiver<Command>) {
         let mut last_poll = Instant::now();
-        loop {
-            match commands.recv_timeout(Duration::from_millis(100)) {
-                Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => break,
-                Ok(command) => {
-                    self.handle(command);
-                    // Soon, so the screen shows what happened.
-                    last_poll = Instant::now().checked_sub(POLL).unwrap_or_else(Instant::now);
+        'serving: loop {
+            let mut waiting = match commands.recv_timeout(Duration::from_millis(100)) {
+                Ok(command) => vec![command],
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => Vec::new(),
+            };
+            waiting.extend(commands.try_iter());
+            // A volume being dragged sends many changes; only the latest matters.
+            let last_volume = waiting.iter().rposition(|c| matches!(c, Command::Volume(_)));
+            for (index, command) in waiting.into_iter().enumerate() {
+                match command {
+                    Command::Quit => break 'serving,
+                    Command::Volume(_) if Some(index) != last_volume => continue,
+                    command => self.handle(command),
                 }
-                Err(RecvTimeoutError::Timeout) => {}
+                // Soon, so the screen shows what happened.
+                last_poll = Instant::now().checked_sub(POLL).unwrap_or_else(Instant::now);
             }
             let starting = self.current.as_ref().is_some_and(|c| !c.announced);
             if last_poll.elapsed() >= if starting { POLL_STARTING } else { POLL } {
@@ -261,6 +282,8 @@ impl Worker {
         let next = self.next.take();
         self.drop_item(next);
         self.paused = false;
+        self.heard_ms = start_ms;
+        self.interrupted = None;
         match result {
             Ok(item) => self.current = Some(item),
             Err(why) => self.emit(Event::Failed(token, why)),
@@ -268,7 +291,11 @@ impl Worker {
     }
 
     fn preload(&mut self, track: Track) {
-        if self.next.is_some() || self.no_next || self.current.as_ref().is_none_or(|c| c.track.live) {
+        if self.next.is_some()
+            || self.no_next
+            || self.interrupted.is_some()
+            || self.current.as_ref().is_none_or(|c| c.track.live)
+        {
             return;
         }
         let Ok((item, didl)) = self.item(track, 0) else {
@@ -292,6 +319,11 @@ impl Worker {
         if current.track.live {
             return;
         }
+        if self.interrupted.is_some() {
+            self.interrupted = Some(position_ms);
+            self.set_status(State::Paused, current.track.token, position_ms);
+            return;
+        }
         if current.track.server_seek {
             // Converted audio can't be skipped through, so it is asked for again from there.
             let track = current.track.clone();
@@ -305,8 +337,15 @@ impl Worker {
         }
     }
 
+    fn set_status(&self, state: State, token: u64, position_ms: u64) {
+        *self.status.lock().unwrap_or_else(PoisonError::into_inner) = Status { state, token: Some(token), position_ms };
+    }
+
     fn stop(&mut self) {
-        let _ = self.renderer.stop();
+        // Once someone has stopped it by hand, it may be busy with something of theirs.
+        if self.interrupted.take().is_none() {
+            let _ = self.renderer.stop();
+        }
         let (current, next) = (self.current.take(), self.next.take());
         self.drop_item(current);
         self.drop_item(next);
@@ -329,9 +368,19 @@ impl Worker {
                 }
             }
             Command::Pause(paused) => {
+                if let Some(position) = self.interrupted {
+                    // A stopped player would start again from the beginning, so send the song afresh.
+                    if !paused && let Some(track) = self.current.as_ref().map(|c| c.track.clone()) {
+                        self.load(track, position, true);
+                    }
+                    return;
+                }
                 let result = if paused { self.renderer.pause() } else { self.renderer.play() };
                 match result {
-                    Ok(()) => self.paused = paused,
+                    Ok(()) => {
+                        self.paused = paused;
+                        self.paused_at = Instant::now();
+                    }
                     Err(error) => tracing::warn!(%error, "the player wouldn't pause or resume"),
                 }
             }
@@ -362,6 +411,7 @@ impl Worker {
                 if self.lost >= LOST_AFTER && !self.reported_lost {
                     self.reported_lost = true;
                     self.paused = true;
+                    self.paused_at = Instant::now();
                     self.emit(Event::DeviceLost(error.to_string()));
                 }
                 return;
@@ -376,14 +426,39 @@ impl Worker {
             let old = self.current.take();
             self.drop_item(old);
             self.current = self.next.take();
+            self.heard_ms = 0;
             if let Some(current) = &mut self.current {
                 current.seen_playing = true;
                 current.since = Instant::now();
             }
         }
-        let Some(token) = self.current.as_ref().map(|c| c.track.token) else {
+        let Some(current) = &self.current else {
             return;
         };
+        let token = current.track.token;
+        // Someone else may have sent the player something of their own.
+        let ours = position.as_ref().is_none_or(|p| p.uri.is_empty() || p.uri.contains(&current.key));
+        if ours
+            && matches!(state, TransportState::Playing | TransportState::Paused)
+            && current.seen_playing
+            && let Some(at) = position.as_ref().and_then(|p| p.position_ms)
+        {
+            self.heard_ms = at + current.offset_ms;
+        }
+        // Pressing play on the player itself carries on, here as well as there.
+        if state == TransportState::Playing && ours {
+            self.interrupted = None;
+            if self.paused && self.paused_at.elapsed() > PAUSE_SETTLES {
+                self.paused = false;
+            }
+        }
+        if let Some(at) = self.interrupted {
+            self.set_status(State::Paused, token, at);
+            return;
+        }
+        let cut_short = !current.track.live
+            && self.heard_ms > 0
+            && current.track.duration_ms.is_some_and(|length| self.heard_ms + END_MARGIN_MS < length);
         let Some(snapshot) = self.current.as_mut().map(|current| {
             if state == TransportState::Playing {
                 current.seen_playing = true;
@@ -408,8 +483,15 @@ impl Worker {
             }
             self.emit(Event::Started(token));
         }
+        // Stopped part way through: leave it be, rather than moving on to the next song.
+        if state == TransportState::Stopped && seen_playing && cut_short {
+            let next = self.next.take();
+            self.drop_item(next);
+            self.interrupted = Some(self.heard_ms);
+            self.set_status(State::Paused, token, self.heard_ms);
+            return;
+        }
         let over = match state {
-            // It reached the end, or something else stopped it.
             TransportState::Stopped if seen_playing => Some(Event::Ended(token)),
             TransportState::Stopped if waited > START_PATIENCE => {
                 Some(Event::Failed(token, "the player couldn't play this song".into()))
@@ -513,6 +595,41 @@ mod tests {
         engine.preload(track(2));
         let seen = collect(&engine, |seen, _| seen.contains(&Event::Ended(1)));
         assert!(!seen.contains(&Event::Started(2)));
+    }
+
+    fn long_track() -> Track {
+        Track { duration_ms: Some(60_000), ..track(1) }
+    }
+
+    #[test]
+    fn stopping_on_the_player_waits_instead_of_moving_on() {
+        let (engine, fake) = engine(Config { supports_next: true, play_ms: 60_000 });
+        engine.load(long_track());
+        collect(&engine, |_, status| status.state == State::Playing && status.position_ms >= 1000);
+        fake.stop_by_hand();
+        collect(&engine, |_, status| status.state == State::Paused);
+        thread::sleep(Duration::from_millis(2500));
+        assert!(!engine.events().contains(&Event::Ended(1)));
+        assert!(engine.status().position_ms >= 1000);
+        engine.set_paused(false);
+        collect(&engine, |_, status| status.state == State::Playing);
+        assert_eq!(fake.calls().iter().filter(|c| c.starts_with("SetAVTransportURI")).count(), 2);
+    }
+
+    #[test]
+    fn pausing_and_playing_on_the_player_is_followed() {
+        let (engine, fake) = engine(Config { supports_next: true, play_ms: 60_000 });
+        engine.load(long_track());
+        collect(&engine, |_, status| status.state == State::Playing);
+        fake.pause_by_hand();
+        collect(&engine, |_, status| status.state == State::Paused);
+        fake.play_by_hand();
+        collect(&engine, |_, status| status.state == State::Playing);
+        // Paused here, then started again on the player.
+        engine.set_paused(true);
+        collect(&engine, |_, status| status.state == State::Paused);
+        fake.play_by_hand();
+        collect(&engine, |_, status| status.state == State::Playing);
     }
 
     #[test]

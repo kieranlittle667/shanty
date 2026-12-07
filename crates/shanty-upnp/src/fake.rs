@@ -130,6 +130,28 @@ impl Fake {
     pub fn volume(&self) -> u8 {
         lock(&self.state).volume
     }
+
+    /// As if someone pressed pause on the player.
+    pub fn pause_by_hand(&self) {
+        let mut state = lock(&self.state);
+        state.base_ms = state.position();
+        state.state = "PAUSED_PLAYBACK";
+    }
+
+    /// As if someone pressed play on the player.
+    pub fn play_by_hand(&self) {
+        let mut state = lock(&self.state);
+        state.state = "PLAYING";
+        state.started = Some(Instant::now());
+    }
+
+    /// As if someone pressed stop on the player.
+    pub fn stop_by_hand(&self) {
+        let mut state = lock(&self.state);
+        state.state = "STOPPED";
+        state.base_ms = 0;
+        state.started = None;
+    }
 }
 
 fn respond(stream: &mut TcpStream, status: &str, body: &str) -> std::io::Result<()> {
