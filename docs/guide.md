@@ -173,6 +173,7 @@ How it works: the player cannot sign in to your server, so Shanty fetches each s
 
 - The first time, Windows or your firewall may ask whether to let Shanty accept connections. Allow it on private networks. Without that the player can't fetch songs.
 - The player and this computer must be on the same network. Players on another network or VLAN, or hidden by a VPN, won't be found.
+- Pausing, playing or stopping on the player itself is followed. If a song is stopped part way through, Shanty waits instead of moving to the next one. Press Ctrl+P to carry on from the same place.
 - Volume changes (Ctrl+Up and Ctrl+Down) change the player's own volume. ReplayGain, crossfade and the sound output setting don't apply, because the player does the playing.
 - If the player accepts the next song in advance, albums play without gaps. Otherwise there may be a short pause between songs.
 - Skipping within a song works with original files. For files the server converts, Shanty asks the server to start from the new position, which takes a moment.
