@@ -199,7 +199,7 @@ impl App {
         let frame = Frame::builder().with_title("Shanty").build();
         window_geometry::apply_defaults(&frame, Size::new(900, 600), Size::new(480, 320));
         frame.set_menu_bar(menu_bar(&settings));
-        frame.create_status_bar(1, 0, -1, "status");
+        frame.create_status_bar(2, 0, -1, "status");
         let panel = Panel::builder(&frame).build();
 
         let sections_label = StaticText::builder(&panel).with_label("Sections").build();
@@ -1234,6 +1234,9 @@ impl App {
         if self.frame.get_title() != title {
             self.frame.set_title(&title);
         }
+        // The second part of the status bar; messages use the first.
+        let format = clean(&self.state.borrow().player.audio_format());
+        self.frame.set_status_text(&format, 1);
         let label = if matches!(playing.1, Audio::Playing | Audio::Buffering) { "Pause" } else { "Play" };
         if self.play.get_label() != label {
             self.play.set_label(label);
