@@ -64,7 +64,7 @@ The main window contains:
 3. **Now playing**: the song, artist, album, and the shuffle, repeat and volume settings, one per line.
 4. **Previous song**, **Play** and **Next song** buttons.
 
-The window title shows the current song, and messages also appear in the status bar.
+The window title shows the current song, and messages also appear in the status bar. The status bar also gives the playing song's format, such as "FLAC, 44.1 kHz, 16-bit, stereo, 920 kbps", and says when the server is converting it. With NVDA, press NVDA+End to hear the status bar. Internet radio shows no format.
 
 "Now playing" has two meanings. The lines under the list are what *you* are playing. The Now playing *section* shows what everyone on the server is listening to.
 

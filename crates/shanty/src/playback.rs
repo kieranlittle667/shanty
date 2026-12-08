@@ -62,6 +62,8 @@ struct Loaded {
     what: Playing,
     /// Whether this load already asks the server to convert, so a failure isn't retried.
     converted: bool,
+    /// The bit rate asked for, when the server is converting to MP3.
+    converted_to: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +140,38 @@ fn gain(song: &Song, mode: ReplayGainMode) -> f32 {
     // Never push the loudest sample past full scale.
     let limit = peak.filter(|p| *p > 0.0).map_or(4.0, |p| 1.0 / p);
     factor.min(limit).clamp(0.0, 4.0)
+}
+
+/// A song's audio, such as "FLAC, 44.1 kHz, 16-bit, stereo, 920 kbps". `converted_to` is the bit
+/// rate asked for when the server is converting it to MP3.
+fn audio_format(song: &Song, converted_to: Option<u32>) -> String {
+    let known = |value: Option<i64>| value.filter(|v| *v > 0);
+    let mut parts = Vec::new();
+    if !song.suffix.is_empty() {
+        parts.push(song.suffix.to_ascii_uppercase());
+    }
+    if let Some(rate) = known(song.sampling_rate) {
+        parts.push(format!("{} kHz", rate as f64 / 1000.0));
+    }
+    if let Some(bits) = known(song.bit_depth) {
+        parts.push(format!("{bits}-bit"));
+    }
+    if let Some(channels) = known(song.channel_count) {
+        parts.push(match channels {
+            1 => "mono".into(),
+            2 => "stereo".into(),
+            n => format!("{n} channels"),
+        });
+    }
+    if let Some(rate) = known(song.bit_rate) {
+        parts.push(format!("{rate} kbps"));
+    }
+    let original = parts.join(", ");
+    match converted_to {
+        Some(rate) if original.is_empty() => format!("MP3, up to {rate} kbps"),
+        Some(rate) => format!("MP3, up to {rate} kbps, converted from {original}"),
+        None => original,
+    }
 }
 
 fn local_engine(settings: &Settings) -> Box<dyn Playback> {
@@ -267,6 +301,14 @@ impl Player {
         }
     }
 
+    /// The audio of the playing song, or nothing when there isn't one.
+    pub fn audio_format(&self) -> String {
+        match &self.current {
+            Some(Loaded { what: Playing::Song(song), converted_to, .. }) => audio_format(song, *converted_to),
+            _ => String::new(),
+        }
+    }
+
     fn token(&mut self) -> u64 {
         self.tokens += 1;
         self.tokens
@@ -283,6 +325,7 @@ impl Player {
         let api = Arc::clone(self.api.as_ref()?);
         let options = stream_options(song, settings.max_bit_rate, convert);
         let converted = options.format.as_deref() != Some("raw");
+        let converted_to = options.max_bit_rate.filter(|_| converted);
         let id = stream_id(song).to_owned();
         let open: Opener = Arc::new(move |offset| {
             let mut options = options.clone();
@@ -305,7 +348,7 @@ impl Player {
                 suffix: song.suffix.clone(),
             },
         };
-        let loaded = Loaded { token, key: Some(key), what: Playing::Song(song.clone()), converted };
+        let loaded = Loaded { token, key: Some(key), what: Playing::Song(song.clone()), converted, converted_to };
         Some((track, loaded))
     }
 
@@ -365,7 +408,7 @@ impl Player {
             duration_ms: None,
             about: About::default(),
         };
-        let loaded = Loaded { token, key: None, what: Playing::Radio(station), converted: true };
+        let loaded = Loaded { token, key: None, what: Playing::Radio(station), converted: true, converted_to: None };
         self.begin(track, loaded);
         // A station isn't part of the queue.
         self.unsaved = false;
@@ -702,6 +745,24 @@ mod tests {
         assert_eq!(stream_options(&song("flac", 900), 192, false).max_bit_rate, Some(192));
         assert_eq!(stream_options(&song("mp3", 128), 192, false).format.as_deref(), Some("raw"));
         assert_eq!(stream_options(&song("mp3", 128), 0, true).format.as_deref(), Some("mp3"));
+    }
+
+    #[test]
+    fn audio_format_says_what_is_known() {
+        let flac = Song {
+            sampling_rate: Some(44_100),
+            bit_depth: Some(16),
+            channel_count: Some(2),
+            ..song("flac", 920)
+        };
+        assert_eq!(audio_format(&flac, None), "FLAC, 44.1 kHz, 16-bit, stereo, 920 kbps");
+        assert_eq!(
+            audio_format(&flac, Some(192)),
+            "MP3, up to 192 kbps, converted from FLAC, 44.1 kHz, 16-bit, stereo, 920 kbps"
+        );
+        let lossy = Song { sampling_rate: Some(48_000), bit_depth: Some(0), ..song("mp3", 128) };
+        assert_eq!(audio_format(&lossy, None), "MP3, 48 kHz, 128 kbps");
+        assert_eq!(audio_format(&Song::default(), None), "");
     }
 
     #[test]
