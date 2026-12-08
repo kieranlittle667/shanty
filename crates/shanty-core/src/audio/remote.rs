@@ -517,10 +517,7 @@ impl Worker {
             if state == TransportState::Playing {
                 current.seen_playing = true;
             }
-            (
-                current.seen_playing,
-                current.seek_after.take_if(|_| state == TransportState::Playing),
-            )
+            (current.seen_playing, current.seek_after.take_if(|_| state == TransportState::Playing))
         }) else {
             return;
         };
