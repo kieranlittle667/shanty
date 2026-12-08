@@ -2,13 +2,14 @@
 //! descriptions; nothing is played. Run it with `cargo test -p shanty-upnp --test discover --
 //! --ignored --nocapture`.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[test]
 #[ignore = "looks at the real network"]
 fn lists_the_players_on_this_network() {
-    let players = shanty_upnp::discover(Duration::from_secs(5));
-    println!("{} player(s)", players.len());
+    let started = Instant::now();
+    let players = shanty_upnp::discover(Duration::from_secs(4));
+    println!("{} player(s) in {:.1?}", players.len(), started.elapsed());
     for player in &players {
         println!(
             "  {} at {}: {:?}, volume {:?}, {:?}",

@@ -111,6 +111,11 @@ pub fn parse_time(text: &str) -> Option<u64> {
 impl Renderer {
     /// Reads the description a player published at `location`.
     pub fn from_location(location: &Url) -> Result<Self> {
+        Self::from_location_within(location, TIMEOUT)
+    }
+
+    /// As [`Self::from_location`], giving up sooner on an address where nothing is listening.
+    pub(crate) fn from_location_within(location: &Url, connect: Duration) -> Result<Self> {
         let address: IpAddr = match location.host() {
             Some(url::Host::Ipv4(a)) => IpAddr::V4(a),
             Some(url::Host::Ipv6(a)) => IpAddr::V6(a),
@@ -120,7 +125,8 @@ impl Renderer {
             return Err(Error::NotLocal);
         }
         let agent = agent();
-        let response = agent.get(location.as_str()).call().map_err(|e| network(&e))?;
+        let request = agent.get(location.as_str()).config().timeout_connect(Some(connect)).build();
+        let response = request.call().map_err(|e| network(&e))?;
         if !response.status().is_success() {
             return Err(Error::Invalid(format!("the description gave HTTP {}", response.status().as_u16())));
         }
