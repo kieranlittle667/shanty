@@ -749,12 +749,8 @@ mod tests {
 
     #[test]
     fn audio_format_says_what_is_known() {
-        let flac = Song {
-            sampling_rate: Some(44_100),
-            bit_depth: Some(16),
-            channel_count: Some(2),
-            ..song("flac", 920)
-        };
+        let flac =
+            Song { sampling_rate: Some(44_100), bit_depth: Some(16), channel_count: Some(2), ..song("flac", 920) };
         assert_eq!(audio_format(&flac, None), "FLAC, 44.1 kHz, 16-bit, stereo, 920 kbps");
         assert_eq!(
             audio_format(&flac, Some(192)),
