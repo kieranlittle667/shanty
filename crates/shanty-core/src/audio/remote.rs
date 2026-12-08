@@ -21,8 +21,12 @@ use super::{Event, Playback, State, Status, Track};
 /// How often the player is asked where it is, and how often while it is starting.
 const POLL: Duration = Duration::from_millis(1000);
 const POLL_STARTING: Duration = Duration::from_millis(350);
-/// How long to wait for a song to begin before saying it won't.
-const START_PATIENCE: Duration = Duration::from_secs(8);
+/// How long after fetching a song a player may take to begin before it is said it won't.
+const START_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 8 });
+/// How long to wait for a player to ask for a song at all. One in standby takes a while to wake.
+const WAKE_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 30 });
+/// How often a player that hasn't asked is told to play again.
+const PLAY_AGAIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 6 });
 /// Failed polls in a row before the player is considered lost.
 const LOST_AFTER: u32 = 3;
 /// A player that stops further than this from the end of a song was stopped by someone, not by
@@ -174,6 +178,10 @@ struct Item {
     announced: bool,
     seen_playing: bool,
     since: Instant,
+    /// When the player was seen to have asked for the audio.
+    asked_at: Option<Instant>,
+    /// When it was last told to play.
+    told_at: Instant,
     /// A place to go to once it is playing.
     seek_after: Option<u64>,
 }
@@ -271,6 +279,8 @@ impl Worker {
                 announced: false,
                 seen_playing: false,
                 since: Instant::now(),
+                asked_at: None,
+                told_at: Instant::now(),
                 seek_after,
             },
             didl,
@@ -413,6 +423,32 @@ impl Worker {
         }
     }
 
+    /// For a song the player was told to play and hasn't: waits, tells it again, or gives up.
+    fn still_waiting(&mut self, token: u64) -> Option<Event> {
+        let current = self.current.as_mut()?;
+        if self.relay.asked(&current.url) {
+            // It has the audio and still won't play, so the trouble is likely the song.
+            if current.asked_at.get_or_insert_with(Instant::now).elapsed() <= START_PATIENCE {
+                return None;
+            }
+            tracing::warn!("the player fetched the song and didn't start it");
+            return Some(Event::Failed(token, "the player couldn't play this song".into()));
+        }
+        if current.since.elapsed() > WAKE_PATIENCE {
+            tracing::warn!("the player never asked for the song");
+            // So that it doesn't start later, after it has been given up on.
+            let _ = self.renderer.stop();
+            return Some(Event::NoResponse(token));
+        }
+        if !self.paused && current.told_at.elapsed() >= PLAY_AGAIN {
+            current.told_at = Instant::now();
+            if let Err(error) = self.renderer.play() {
+                tracing::info!(%error, "the player isn't ready to play yet");
+            }
+        }
+        None
+    }
+
     /// Asks the player where it is, and notices songs starting, ending and moving on.
     fn poll(&mut self) {
         if self.current.is_none() {
@@ -483,13 +519,12 @@ impl Worker {
             }
             (
                 current.seen_playing,
-                current.since.elapsed(),
                 current.seek_after.take_if(|_| state == TransportState::Playing),
             )
         }) else {
             return;
         };
-        let (seen_playing, waited, seek_to) = snapshot;
+        let (seen_playing, seek_to) = snapshot;
         if let Some(to) = seek_to
             && let Err(error) = self.renderer.seek(to)
         {
@@ -498,6 +533,9 @@ impl Worker {
         if state == TransportState::Playing && self.current.as_ref().is_some_and(|c| !c.announced) {
             if let Some(current) = &mut self.current {
                 current.announced = true;
+                if current.since.elapsed() > START_PATIENCE {
+                    tracing::warn!(seconds = current.since.elapsed().as_secs(), "the player was slow to start");
+                }
             }
             self.emit(Event::Started(token));
         }
@@ -511,9 +549,7 @@ impl Worker {
         }
         let over = match state {
             TransportState::Stopped if seen_playing => Some(Event::Ended(token)),
-            TransportState::Stopped if waited > START_PATIENCE => {
-                Some(Event::Failed(token, "the player couldn't play this song".into()))
-            }
+            TransportState::Stopped => self.still_waiting(token),
             _ => None,
         };
         if let Some(event) = over {
@@ -611,6 +647,34 @@ mod tests {
         let expected = crate::audio::source::tests::wav(1).len() as u64;
         assert!(fake.fetched().iter().all(|(_, bytes)| *bytes == expected), "{:?}", fake.fetched());
         assert_eq!(engine.status().state, State::Stopped);
+    }
+
+    #[test]
+    fn a_player_waking_from_standby_is_told_again_not_given_up_on() {
+        let (engine, fake) = engine(Config { supports_next: true, play_ms: 30_000 });
+        fake.sleep_through(3);
+        engine.load(long_track());
+        let seen = collect(&engine, |seen, _| seen.contains(&Event::Started(1)));
+        assert_eq!(seen, vec![Event::Started(1)]);
+        assert_eq!(fake.calls().iter().filter(|c| c.starts_with("SetAVTransportURI")).count(), 1);
+    }
+
+    #[test]
+    fn a_player_that_never_asks_for_the_song_is_not_blamed_on_the_song() {
+        let (engine, fake) = engine(Config { supports_next: true, play_ms: 30_000 });
+        fake.sleep_through(u32::MAX);
+        engine.load(long_track());
+        let seen = collect(&engine, |seen, _| !seen.is_empty());
+        assert_eq!(seen, vec![Event::NoResponse(1)]);
+    }
+
+    #[test]
+    fn a_song_fetched_and_not_played_fails() {
+        let (engine, fake) = engine(Config { supports_next: true, play_ms: 30_000 });
+        fake.refuse_audio();
+        engine.load(long_track());
+        let seen = collect(&engine, |seen, _| !seen.is_empty());
+        assert!(matches!(seen[..], [Event::Failed(1, _)]), "{seen:?}");
     }
 
     #[test]

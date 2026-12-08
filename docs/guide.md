@@ -179,6 +179,7 @@ How it works: the player cannot sign in to your server, so Shanty fetches each s
 - If the player accepts the next song in advance, albums play without gaps. Otherwise there may be a short pause between songs.
 - Skipping within a song works with original files. For files the server converts, Shanty asks the server to start from the new position, which takes a moment.
 - Players differ in the formats they accept. If a song won't play, Shanty tries once more with a converted copy, as it does on this computer.
+- A player in standby can take a while to wake, and Shanty waits up to half a minute for it. If it never responds, Shanty stays on that song. Press Play to try again.
 
 ## Queue
 

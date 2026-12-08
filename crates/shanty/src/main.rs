@@ -42,7 +42,7 @@ fn main() {
     };
     let settings = Settings::load(&dir);
     let _log = Logkeeper::new(&dir, "shanty")
-        .with_crates(["shanty", "shanty_core", "shanty_api"])
+        .with_crates(["shanty", "shanty_core", "shanty_api", "shanty_upnp"])
         .init(prefs::log_level(&settings.log_level));
 
     let started = wxdragon::main(move |_| {
