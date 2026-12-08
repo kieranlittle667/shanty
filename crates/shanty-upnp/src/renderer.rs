@@ -30,6 +30,8 @@ pub struct Renderer {
     pub address: IpAddr,
     transport: Service,
     rendering: Option<Service>,
+    /// Sonos only: how its speakers are grouped.
+    topology: Option<Service>,
     agent: Agent,
 }
 
@@ -163,6 +165,7 @@ impl Renderer {
         let transport =
             find(":AVTransport:")?.ok_or_else(|| Error::Invalid("it can't play audio sent to it".into()))?;
         let rendering = find(":RenderingControl:")?;
+        let topology = find(":ZoneGroupTopology:")?;
         // Sonos gives the room a speaker is in separately, and a friendly name that is mostly its
         // address and serial number.
         let name = top("roomName")
@@ -170,15 +173,38 @@ impl Renderer {
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| address.to_string());
         let id = top("UDN").unwrap_or_else(|| address.to_string());
-        Ok(Self { name, id, address, transport, rendering, agent })
+        Ok(Self { name, id, address, transport, rendering, topology, agent })
+    }
+
+    /// The id without its `uuid:` prefix, as Sonos lists its speakers.
+    pub(crate) fn uuid(&self) -> &str {
+        self.id.strip_prefix("uuid:").unwrap_or(&self.id)
+    }
+
+    /// Every speaker in the Sonos system this one belongs to, and whether each is hidden. Nothing
+    /// for other makes.
+    pub(crate) fn group_members(&self) -> Option<Vec<(String, bool)>> {
+        let answer = self.send(self.topology.as_ref()?, "GetZoneGroupState", "", &[]).ok()?;
+        xml::group_members(answer.get("ZoneGroupState")?).ok()
+    }
+
+    /// Sends an action to the player's first (and only) instance.
+    fn call(&self, service: &Service, action: &str, args: &[(&str, String)]) -> Result<HashMap<String, String>> {
+        self.send(service, action, "<InstanceID>0</InstanceID>", args)
     }
 
     /// Sends an action and returns the values the player answers with.
-    fn call(&self, service: &Service, action: &str, args: &[(&str, String)]) -> Result<HashMap<String, String>> {
+    fn send(
+        &self,
+        service: &Service,
+        action: &str,
+        instance: &str,
+        args: &[(&str, String)],
+    ) -> Result<HashMap<String, String>> {
         let mut body = format!(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
              s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:{action} xmlns:u=\"{}\">\
-             <InstanceID>0</InstanceID>",
+             {instance}",
             escape(&service.kind)
         );
         for (name, value) in args {

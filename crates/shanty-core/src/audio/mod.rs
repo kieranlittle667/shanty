@@ -77,6 +77,8 @@ pub trait Playback {
     fn status(&self) -> Status;
     /// What has happened since last asked.
     fn events(&self) -> Vec<Event>;
+    /// Called as Shanty closes. Returns once anything that would carry on without it has stopped.
+    fn shutdown(&self) {}
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

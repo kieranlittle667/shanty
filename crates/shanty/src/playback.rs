@@ -394,6 +394,23 @@ impl Player {
         }
     }
 
+    /// Replaces the queue with one song and plays it from `position_ms`. The place is given with
+    /// the song, as a player on the network can't be moved until it has started.
+    pub fn play_from(&mut self, song: Song, position_ms: u64, settings: &Settings) {
+        let end = song.duration.and_then(|d| u64::try_from(d).ok()).map(|d| d * 1000);
+        let position = end.map_or(position_ms, |end| position_ms.min(end.saturating_sub(500)));
+        if let Some(key) = self.queue.replace(vec![song], Some(0)) {
+            self.failures = 0;
+            self.play_entry(key, settings, position);
+        }
+    }
+
+    /// As Shanty closes.
+    pub fn shutdown(&mut self) {
+        self.stop();
+        self.engine.shutdown();
+    }
+
     pub fn play_radio(&mut self, station: RadioStation) {
         let address = station.stream_url.clone();
         let open: Opener = Arc::new(move |_| public::open_radio(&address));

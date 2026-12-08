@@ -91,6 +91,38 @@ pub fn elements(xml: &str) -> Result<Vec<Node>> {
     Ok(nodes)
 }
 
+/// The speakers in a Sonos system's account of its groups, by unique id, and whether each is hidden
+/// as part of another, such as the second of a stereo pair.
+pub fn group_members(xml: &str) -> Result<Vec<(String, bool)>> {
+    let mut reader = Reader::from_str(xml);
+    let mut members = Vec::new();
+    let bad = |why: &str| Error::Invalid(why.to_owned());
+    loop {
+        match reader.read_event().map_err(|_| bad("badly formed XML"))? {
+            Event::Start(element) | Event::Empty(element) => {
+                if !matches!(local(element.name().as_ref()).as_str(), "ZoneGroupMember" | "Satellite") {
+                    continue;
+                }
+                let (mut id, mut hidden) = (String::new(), false);
+                for attribute in element.attributes().flatten() {
+                    match local(attribute.key.as_ref()).as_str() {
+                        "UUID" => id = attribute.value.to_string(),
+                        "Invisible" => hidden = attribute.value == "1",
+                        _ => {}
+                    }
+                }
+                members.push((id, hidden));
+            }
+            Event::DocType(_) => return Err(bad("a document type isn't allowed")),
+            Event::Eof => return Ok(members),
+            _ => {}
+        }
+        if members.len() > MAX_NODES {
+            return Err(bad("too large"));
+        }
+    }
+}
+
 /// Makes text safe to put in an XML document, as text or an attribute.
 pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -121,6 +153,19 @@ mod tests {
         assert_eq!(n.text, "Kitchen & Den é");
         assert_eq!(n.path, ["r", "n"]);
         assert!(nodes.iter().any(|n| n.name() == "e"));
+    }
+
+    #[test]
+    fn finds_the_hidden_speakers_of_a_group() {
+        let members = group_members(
+            r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="A"><ZoneGroupMember UUID="A" ZoneName="Bed"/>
+            <ZoneGroupMember UUID="B" Invisible="1"/><ZoneGroupMember UUID="C"><Satellite UUID="D" Invisible="1"/>
+            </ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#,
+        )
+        .unwrap();
+        let hidden: Vec<_> = members.iter().filter(|(_, hidden)| *hidden).map(|(id, _)| id.as_str()).collect();
+        assert_eq!(members.len(), 4);
+        assert_eq!(hidden, ["B", "D"]);
     }
 
     #[test]

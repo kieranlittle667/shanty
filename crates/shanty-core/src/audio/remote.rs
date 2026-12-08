@@ -30,6 +30,8 @@ const LOST_AFTER: u32 = 3;
 const END_MARGIN_MS: u64 = 10_000;
 /// How long after pausing a player may still say it is playing.
 const PAUSE_SETTLES: Duration = Duration::from_secs(3);
+/// The longest closing waits for the player to be told to stop.
+const SHUTDOWN_PATIENCE: Duration = Duration::from_secs(3);
 
 enum Command {
     Load(Track),
@@ -46,6 +48,8 @@ enum Command {
 pub struct RemoteEngine {
     commands: Sender<Command>,
     events: Mutex<Receiver<Event>>,
+    /// Hears when the thread has finished.
+    finished: Mutex<Receiver<()>>,
     status: Arc<Mutex<Status>>,
     name: String,
     volume: Option<u8>,
@@ -75,11 +79,15 @@ impl RemoteEngine {
             reported_lost: false,
             no_next: false,
         };
+        let (done, finished) = mpsc::channel();
         thread::Builder::new()
             .name("remote".into())
-            .spawn(move || worker.run(&received))
+            .spawn(move || {
+                worker.run(&received);
+                let _ = done.send(());
+            })
             .map_err(|e| format!("couldn't start talking to the player: {e}"))?;
-        Ok(Self { commands, events: Mutex::new(events), status, name, volume })
+        Ok(Self { commands, events: Mutex::new(events), finished: Mutex::new(finished), status, name, volume })
     }
 
     /// What the player calls itself.
@@ -137,6 +145,14 @@ impl Playback for RemoteEngine {
     fn set_crossfade(&self, _ms: u64) {}
 
     fn set_device(&self, _name: &str) {}
+
+    fn shutdown(&self) {
+        self.send(Command::Quit);
+        let finished = self.finished.lock().unwrap_or_else(PoisonError::into_inner);
+        if finished.recv_timeout(SHUTDOWN_PATIENCE).is_err() {
+            tracing::warn!("the player didn't stop in time");
+        }
+    }
 
     fn status(&self) -> Status {
         self.status.lock().unwrap_or_else(PoisonError::into_inner).clone()
@@ -342,8 +358,10 @@ impl Worker {
     }
 
     fn stop(&mut self) {
-        // Once someone has stopped it by hand, it may be busy with something of theirs.
-        if self.interrupted.take().is_none() {
+        // Once someone has stopped it by hand, it may be busy with something of theirs, as may a
+        // player that has been given nothing.
+        let by_hand = self.interrupted.take().is_some();
+        if !by_hand && self.current.is_some() {
             let _ = self.renderer.stop();
         }
         let (current, next) = (self.current.take(), self.next.take());
@@ -561,6 +579,24 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
         panic!("timed out; saw {seen:?}");
+    }
+
+    #[test]
+    fn closing_stops_the_player_before_returning() {
+        let (engine, fake) = engine(Config { supports_next: true, play_ms: 30_000 });
+        engine.load(track(1));
+        engine.stop();
+        engine.load(track(2));
+        engine.shutdown();
+        assert_eq!(fake.calls().last().map(String::as_str), Some("Stop"));
+    }
+
+    #[test]
+    fn a_player_given_nothing_is_not_stopped() {
+        let (engine, fake) = engine(Config { supports_next: true, play_ms: 1500 });
+        engine.stop();
+        engine.shutdown();
+        assert!(fake.calls().is_empty(), "{:?}", fake.calls());
     }
 
     #[test]
