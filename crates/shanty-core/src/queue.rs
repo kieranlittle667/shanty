@@ -36,6 +36,9 @@ pub struct Entry {
 pub struct Queue {
     entries: Vec<Entry>,
     current: Option<u64>,
+    /// While nothing is current, how many entries are behind us: all of them, once the current one
+    /// has been removed from the end.
+    passed: usize,
     /// Keys in the order before shuffling, while shuffle is on.
     original: Option<Vec<u64>>,
     pub repeat: Repeat,
@@ -58,6 +61,10 @@ impl History {
     }
 
     pub fn add(&mut self, song: Song) {
+        // Stopping a song and then playing it again lists it once.
+        if !song.id.is_empty() && self.entries.front().is_some_and(|e| e.song.id == song.id) {
+            return;
+        }
         self.next_key += 1;
         self.entries.push_front(Entry { key: self.next_key, song });
         self.entries.truncate(HISTORY);
@@ -69,6 +76,11 @@ impl History {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+    }
+
+    /// Changes every copy of a song, such as when it is starred.
+    pub fn change_song(&mut self, id: &str, change: impl Fn(&mut Song)) {
+        self.entries.iter_mut().filter(|e| e.song.id == id).for_each(|e| change(&mut e.song));
     }
 }
 
@@ -132,6 +144,7 @@ impl Queue {
     /// random one. Returns its key.
     pub fn replace(&mut self, songs: Vec<Song>, start: Option<usize>) -> Option<u64> {
         let mut entries: Vec<_> = songs.into_iter().map(|s| self.make(s)).collect();
+        self.passed = 0;
         if self.shuffle() {
             self.original = Some(entries.iter().map(|e| e.key).collect());
             // The chosen song starts the shuffled order, so all the others still follow.
@@ -162,7 +175,8 @@ impl Queue {
 
     /// The current song and everything that will play after it, in order.
     pub fn up_next(&self) -> impl Iterator<Item = &Entry> {
-        let (before, from) = self.entries.split_at(self.current_index().unwrap_or(0));
+        let at = self.current_index().unwrap_or(self.passed.min(self.entries.len()));
+        let (before, from) = self.entries.split_at(at);
         // Repeating the queue comes round to the start again.
         let again = if self.repeat == Repeat::All { before } else { &[] };
         from.iter().chain(again)
@@ -182,10 +196,11 @@ impl Queue {
 
     /// Puts songs straight after the current one, in both orders. Returns the first one's key.
     pub fn play_next(&mut self, songs: Vec<Song>) -> Option<u64> {
-        let at = self.current_index().map_or(0, |i| i + 1);
+        let at = self.current_index().map_or(self.passed.min(self.entries.len()), |i| i + 1);
         let entries: Vec<_> = songs.into_iter().map(|s| self.make(s)).collect();
         if let Some(original) = &mut self.original {
-            let after = self.current.and_then(|c| original.iter().position(|k| *k == c)).map_or(0, |i| i + 1);
+            let behind = if self.passed > 0 { original.len() } else { 0 };
+            let after = self.current.and_then(|c| original.iter().position(|k| *k == c)).map_or(behind, |i| i + 1);
             original.splice(after..after, entries.iter().map(|e| e.key));
         }
         let first = entries.first().map(|e| e.key);
@@ -198,10 +213,18 @@ impl Queue {
         let Some(index) = self.index_of(key) else {
             return;
         };
-        if self.current == Some(key) {
-            self.current = self.step(1, false).filter(|k| *k != key);
+        let was_current = self.current == Some(key);
+        if was_current {
+            self.current = self.step(1, self.repeat == Repeat::All).filter(|k| *k != key);
         }
         self.entries.remove(index);
+        if self.current.is_none() {
+            if was_current {
+                self.passed = index;
+            } else if index < self.passed {
+                self.passed -= 1;
+            }
+        }
         if let Some(original) = &mut self.original {
             original.retain(|k| *k != key);
         }
@@ -221,8 +244,14 @@ impl Queue {
         true
     }
 
+    /// Changes every copy of a song, such as when it is starred.
+    pub fn change_song(&mut self, id: &str, change: impl Fn(&mut Song)) {
+        self.entries.iter_mut().filter(|e| e.song.id == id).for_each(|e| change(&mut e.song));
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.passed = 0;
         self.current = None;
         if self.original.is_some() {
             self.original = Some(Vec::new());
@@ -249,7 +278,7 @@ impl Queue {
             if let Some(index) = current {
                 self.entries.swap(0, index);
             }
-            shuffle_after(&mut self.entries, usize::from(current.is_some()));
+            shuffle_after(&mut self.entries, if current.is_some() { 1 } else { self.passed });
         } else if let Some(original) = self.original.take() {
             // Looked up rather than searched for, which would stall on a very long queue.
             let places: HashMap<u64, usize> = original.into_iter().zip(0..).collect();
@@ -263,7 +292,9 @@ impl Queue {
             return None;
         }
         let Some(at) = self.current.and_then(|c| order.iter().position(|e| e.key == c)) else {
-            return order.first().map(|e| e.key);
+            let to = if by > 0 || self.passed == 0 { Some(self.passed) } else { self.passed.checked_sub(1) };
+            let found = to.and_then(|to| order.get(to));
+            return found.or_else(|| order.first().filter(|_| wrap)).map(|e| e.key);
         };
         let to = at as isize + by;
         let len = order.len() as isize;
@@ -430,6 +461,47 @@ mod tests {
             history.add(Song::default());
         }
         assert_eq!(history.entries().count(), HISTORY);
+    }
+
+    #[test]
+    fn removing_the_playing_song_from_the_end_leaves_nothing_up_next() {
+        let mut q = Queue::default();
+        q.replace(songs(&["a", "b", "c"]), Some(2));
+        q.remove(q.current().unwrap().key);
+        assert!(up_next(&q).is_empty());
+        assert_eq!(q.upcoming(), None);
+        q.add(songs(&["d"]));
+        assert_eq!(up_next(&q), ["d"]);
+        q.play_next(songs(&["n"]));
+        assert_eq!(up_next(&q), ["n", "d"]);
+        // A played song taken out doesn't bring another back.
+        q.remove(q.entries()[0].key);
+        assert_eq!(up_next(&q), ["n", "d"]);
+        assert!(q.skip(true).is_some());
+        assert_eq!(current(&q), "n");
+    }
+
+    #[test]
+    fn removing_the_last_song_while_repeating_comes_round() {
+        let mut q = Queue { repeat: Repeat::All, ..Queue::default() };
+        q.replace(songs(&["a", "b"]), Some(1));
+        q.remove(q.current().unwrap().key);
+        assert_eq!(current(&q), "a");
+    }
+
+    #[test]
+    fn a_change_to_a_song_reaches_every_copy() {
+        let mut q = Queue::default();
+        q.replace(songs(&["a", "b", "a"]), Some(0));
+        let mut history = History::default();
+        history.add(q.entries()[0].song.clone());
+        history.add(q.entries()[0].song.clone());
+        assert_eq!(history.entries().count(), 1);
+        let star = |s: &mut Song| s.starred = Some("now".into());
+        q.change_song("a", star);
+        history.change_song("a", star);
+        assert_eq!(q.entries().iter().filter(|e| e.song.starred.is_some()).count(), 2);
+        assert!(history.entries().all(|e| e.song.starred.is_some()));
     }
 
     #[test]

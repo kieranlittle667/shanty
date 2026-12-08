@@ -626,6 +626,7 @@ fn star(app: &Rc<App>, key: String, item: &Item) {
     let Some(api) = app.api() else { return };
     let Some(id) = item.annotation_id().map(str::to_owned) else { return };
     let starred = item.starred();
+    let song_id = id.clone();
     let mut ids = [Vec::new(), Vec::new(), Vec::new()];
     ids[match item {
         Item::Album(_) => 1,
@@ -642,12 +643,15 @@ fn star(app: &Rc<App>, key: String, item: &Item) {
         },
         move |app, ()| {
             let mark = (!starred).then(|| "now".to_owned());
+            app.state.borrow_mut().player.change_song(&song_id, |s| s.starred.clone_from(&mark));
             app.change_item(&key, |item| match item {
                 Item::Artist(a) => a.starred = mark,
                 Item::Album(a) => a.starred = mark,
-                Item::Directory(s) | Item::Song(s) | Item::Queued { song: s, .. } | Item::Entry { song: s, .. } => {
-                    s.starred = mark
-                }
+                Item::Directory(s)
+                | Item::Song(s)
+                | Item::Queued { song: s, .. }
+                | Item::Played { song: s, .. }
+                | Item::Entry { song: s, .. } => s.starred = mark,
                 Item::Bookmark(b) => b.entry.starred = mark,
                 _ => {}
             });
@@ -662,15 +666,21 @@ fn rate(app: &Rc<App>, key: String, item: &Item, rating: u8) {
     background(
         app,
         "Saving the rating",
-        move || api.set_rating(&id, rating),
+        {
+            let id = id.clone();
+            move || api.set_rating(&id, rating)
+        },
         move |app, ()| {
             let mark = (rating > 0).then_some(i64::from(rating));
+            app.state.borrow_mut().player.change_song(&id, |s| s.user_rating = mark);
             app.change_item(&key, |item| match item {
                 Item::Artist(a) => a.user_rating = mark,
                 Item::Album(a) => a.user_rating = mark,
-                Item::Directory(s) | Item::Song(s) | Item::Queued { song: s, .. } | Item::Entry { song: s, .. } => {
-                    s.user_rating = mark
-                }
+                Item::Directory(s)
+                | Item::Song(s)
+                | Item::Queued { song: s, .. }
+                | Item::Played { song: s, .. }
+                | Item::Entry { song: s, .. } => s.user_rating = mark,
                 Item::Bookmark(b) => b.entry.user_rating = mark,
                 _ => {}
             });
