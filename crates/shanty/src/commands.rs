@@ -372,10 +372,10 @@ fn play_now(app: &Rc<App>, item: &Item) {
             let position = u64::try_from(bookmark.position).unwrap_or(0);
             {
                 let state = &mut *app.state.borrow_mut();
-                state.player.play_songs(vec![bookmark.entry.clone()], Some(0), &state.settings);
-                state.player.seek_to(position);
+                state.player.play_from(bookmark.entry.clone(), position, &state.settings);
             }
             app.update_now();
+            app.queue_shown_changed();
         }
         Item::Song(_) | Item::Entry { .. } => {
             // Play the whole list from here, so it carries on to the next song.

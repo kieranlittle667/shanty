@@ -1305,7 +1305,7 @@ impl App {
             let mut state = self.state.borrow_mut();
             state.settings.window = geometry.rect.map(|r| [r.x, r.y, r.width, r.height]);
             state.settings.maximized = geometry.maximized;
-            state.player.stop();
+            state.player.shutdown();
             state.cancel_downloads.store(true, Ordering::SeqCst);
             state.media = None;
             state.hotkeys = None;

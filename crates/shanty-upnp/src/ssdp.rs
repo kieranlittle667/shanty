@@ -187,7 +187,21 @@ pub fn discover(wait: Duration) -> Vec<Renderer> {
     // One device can answer on several addresses.
     renderers.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
     renderers.dedup_by(|a, b| a.id == b.id);
+    leave_out_hidden(&mut renderers);
     renderers
+}
+
+/// Takes out Sonos speakers that are part of another, such as the second of a stereo pair, which
+/// can't be played on by themselves.
+fn leave_out_hidden(renderers: &mut Vec<Renderer>) {
+    let mut members: Vec<(String, bool)> = Vec::new();
+    for renderer in renderers.iter() {
+        // One speaker accounts for its whole system, so most needn't be asked.
+        if !members.iter().any(|(id, _)| id == renderer.uuid()) {
+            members.extend(renderer.group_members().unwrap_or_default());
+        }
+    }
+    renderers.retain(|r| !members.iter().any(|(id, hidden)| *hidden && id == r.uuid()));
 }
 
 #[cfg(test)]
