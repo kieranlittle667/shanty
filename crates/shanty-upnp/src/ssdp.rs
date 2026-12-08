@@ -1,7 +1,16 @@
-//! Finding players: a multicast search, then each answer's description.
+//! Finding players, then reading each one's description.
+//!
+//! The search UPnP defines is multicast, which some VPNs drop even when they allow the local
+//! network. So the search is broadcast as well, and if no multicast answer arrives, the players
+//! that answer neither are asked for their description directly. They get a whole request rather
+//! than a port check, as some don't cope with connections that are opened and dropped.
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -13,6 +22,16 @@ use crate::{Renderer, is_local};
 const MAX_PLAYERS: usize = 64;
 /// The address searches go to.
 const GROUP: ([u8; 4], u16) = ([239, 255, 255, 250], 1900);
+/// Reaches the players that also listen for a broadcast search, such as Sonos.
+const BROADCAST: ([u8; 4], u16) = ([255, 255, 255, 255], 1900);
+/// Where Sonos and HEOS (Denon and Marantz) players keep their descriptions.
+const KNOWN_DESCRIPTIONS: [(u16, &str); 2] =
+    [(1400, "/xml/device_description.xml"), (60006, "/upnp/desc/aios_device/aios_device.xml")];
+const PROBES_AT_ONCE: usize = 256;
+/// Long enough for a lost connection request to be sent again.
+const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How long a multicast search has to be answered before players are asked directly.
+const MULTICAST_PATIENCE: Duration = Duration::from_millis(2500);
 
 /// The addresses of this computer on home or office networks. A search is sent from each, since
 /// one sent from no address in particular leaves by whichever network the system prefers, which
@@ -31,30 +50,89 @@ fn own_addresses() -> Vec<Ipv4Addr> {
     found
 }
 
-/// Where players say their description is, from answers that came from the local network.
-fn locations(wait: Duration) -> Vec<Url> {
+/// Where players say their description is, from answers that came from the local network, and the
+/// players that had to be asked directly.
+fn search(wait: Duration) -> (Vec<Url>, Vec<Renderer>) {
     let addresses = own_addresses();
-    let searches: Vec<_> = if addresses.is_empty() {
-        vec![thread::spawn(move || search_from(Ipv4Addr::UNSPECIFIED, wait))]
-    } else {
-        addresses.into_iter().map(|a| thread::spawn(move || search_from(a, wait))).collect()
-    };
+    let from = if addresses.is_empty() { vec![Ipv4Addr::UNSPECIFIED] } else { addresses.clone() };
+    // Set once another computer answers a multicast search.
+    let multicast_works = Arc::new(AtomicBool::new(false));
+    let searches: Vec<_> = from
+        .into_iter()
+        .flat_map(|own| [GROUP, BROADCAST].map(|to| (own, to)))
+        .map(|(own, to)| {
+            // A player on this computer hears multicast even when nothing else can.
+            let heard = (to == GROUP).then(|| (Arc::clone(&multicast_works), addresses.clone()));
+            thread::spawn(move || {
+                search_from(own, SocketAddr::from(to), wait, |answered| {
+                    if let Some((works, own)) = &heard
+                        && !own.iter().any(|&a| answered == IpAddr::V4(a))
+                    {
+                        works.store(true, Ordering::Relaxed);
+                    }
+                })
+            })
+        })
+        .collect();
+    let asked = thread::spawn(move || {
+        thread::sleep(MULTICAST_PATIENCE.min(wait));
+        if multicast_works.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        let targets: Vec<_> = addresses
+            .iter()
+            .flat_map(|&own| neighbours(own))
+            .flat_map(|host| KNOWN_DESCRIPTIONS.map(|(port, path)| format!("http://{host}:{port}{path}")))
+            .filter_map(|address| Url::parse(&address).ok())
+            .collect();
+        probe(&targets)
+    });
     let mut found: Vec<Url> = Vec::new();
-    for url in searches.into_iter().filter_map(|t| t.join().ok()).flatten() {
+    let answers = searches.into_iter().filter_map(|t| t.join().ok()).flatten();
+    for url in answers {
         if !found.contains(&url) && found.len() < MAX_PLAYERS {
             found.push(url);
         }
     }
-    found
+    (found, asked.join().unwrap_or_default())
 }
 
-fn search_from(own: Ipv4Addr, wait: Duration) -> Vec<Url> {
+/// The other addresses that share the first three parts of `own`, if it is a private one.
+fn neighbours(own: Ipv4Addr) -> impl Iterator<Item = Ipv4Addr> {
+    let [a, b, c, d] = own.octets();
+    let last = if own.is_private() { 1..255 } else { 0..0 };
+    last.filter(move |&n| n != d).map(move |n| Ipv4Addr::new(a, b, c, n))
+}
+
+/// The players that describe themselves at any of these addresses.
+fn probe(targets: &[Url]) -> Vec<Renderer> {
+    let next = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        let workers: Vec<_> = (0..PROBES_AT_ONCE.min(targets.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut found = Vec::new();
+                    while let Some(url) = targets.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        found.extend(Renderer::from_location_within(url, PROBE_TIMEOUT).ok());
+                    }
+                    found
+                })
+            })
+            .collect();
+        workers.into_iter().filter_map(|w| w.join().ok()).flatten().collect()
+    })
+}
+
+fn search_from(own: Ipv4Addr, to: SocketAddr, wait: Duration, heard: impl Fn(IpAddr)) -> Vec<Url> {
     let Ok(socket) = UdpSocket::bind(SocketAddr::from((own, 0))) else {
         return Vec::new();
     };
     let _ = socket.set_multicast_ttl_v4(2);
-    let search = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n\
-                  ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\nUSER-AGENT: Shanty UPnP/1.1\r\n\r\n";
+    let _ = socket.set_broadcast(true);
+    let search = format!(
+        "M-SEARCH * HTTP/1.1\r\nHOST: {to}\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n\
+         ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\nUSER-AGENT: Shanty UPnP/1.1\r\n\r\n"
+    );
     let start = Instant::now();
     let end = start + wait;
     let mut found: Vec<Url> = Vec::new();
@@ -63,7 +141,7 @@ fn search_from(own: Ipv4Addr, wait: Duration) -> Vec<Url> {
     while Instant::now() < end && found.len() < MAX_PLAYERS {
         // Searches are repeated, since a single datagram is easily lost.
         if sent < 3 && start.elapsed() >= Duration::from_millis(600 * sent) {
-            let _ = socket.send_to(search.as_bytes(), SocketAddr::from(GROUP));
+            let _ = socket.send_to(search.as_bytes(), to);
             sent += 1;
         }
         let _ = socket.set_read_timeout(Some(Duration::from_millis(200)));
@@ -81,6 +159,7 @@ fn search_from(own: Ipv4Addr, wait: Duration) -> Vec<Url> {
         if let Some(url) = location.and_then(|l| Url::parse(&l).ok())
             && !found.contains(&url)
         {
+            heard(from.ip());
             found.push(url);
         }
     }
@@ -90,7 +169,8 @@ fn search_from(own: Ipv4Addr, wait: Duration) -> Vec<Url> {
 /// The media renderers on the local network, found within `wait`. A player that doesn't describe
 /// itself properly, or isn't on the local network, is left out.
 pub fn discover(wait: Duration) -> Vec<Renderer> {
-    let searches: Vec<_> = locations(wait)
+    let (locations, asked) = search(wait);
+    let searches: Vec<_> = locations
         .into_iter()
         .map(|location| {
             thread::spawn(move || match Renderer::from_location(&location) {
@@ -103,8 +183,37 @@ pub fn discover(wait: Duration) -> Vec<Renderer> {
         })
         .collect();
     let mut renderers: Vec<Renderer> = searches.into_iter().filter_map(|t| t.join().ok().flatten()).collect();
+    renderers.extend(asked);
     // One device can answer on several addresses.
     renderers.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
     renderers.dedup_by(|a, b| a.id == b.id);
     renderers
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use super::*;
+    use crate::fake::{Config, Fake};
+
+    #[test]
+    fn neighbours_are_the_rest_of_a_private_network() {
+        let found: Vec<_> = neighbours(Ipv4Addr::new(192, 168, 100, 167)).collect();
+        assert_eq!(found.len(), 253);
+        assert!(found.contains(&Ipv4Addr::new(192, 168, 100, 1)));
+        assert!(!found.contains(&Ipv4Addr::new(192, 168, 100, 167)));
+        assert_eq!(neighbours(Ipv4Addr::new(100, 111, 141, 22)).count(), 0);
+        assert_eq!(neighbours(Ipv4Addr::new(169, 254, 1, 20)).count(), 0);
+    }
+
+    #[test]
+    fn probe_finds_a_player_and_skips_an_address_with_none() {
+        let fake = Fake::start(Config { supports_next: true, play_ms: 100 });
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let nothing = Url::parse(&format!("http://{closed}/description.xml")).unwrap();
+        let found = probe(&[nothing, fake.location.clone()]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].name.starts_with("Fake player"));
+    }
 }

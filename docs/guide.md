@@ -164,7 +164,7 @@ Open Playback > Sleep timer and choose Off, 15, 30, 45, 60 or 90 minutes, or At 
 
 Shanty can send music to a network speaker, receiver or television that supports UPnP or DLNA. This includes HEOS, MusicCast and many others. AirPlay and Google Cast are not supported yet.
 
-1. Press Ctrl+Shift+O (Command+Shift+O on Mac), or open Playback > Play on another device. Shanty looks for about four seconds.
+1. Press Ctrl+Shift+O (Command+Shift+O on Mac), or open Playback > Play on another device. Shanty looks for a few seconds.
 2. Choose a player and press Enter. What is playing carries on from the same place on that player.
 3. To come back, open the same dialog and choose **This computer**. Shanty also returns to this computer each time it starts.
 
@@ -173,7 +173,7 @@ The Now playing list says "playing on" and the player's name while this is on.
 How it works: the player cannot sign in to your server, so Shanty fetches each song and serves it to that one player over your local network. The server's address and your sign-in details never reach the player. Songs are served at addresses that can't be guessed, only to the player's own address, and only while they are needed. This computer therefore has to stay on and connected while the music plays.
 
 - The first time, Windows or your firewall may ask whether to let Shanty accept connections. Allow it on private networks. Without that the player can't fetch songs.
-- The player and this computer must be on the same network. Players on another network or VLAN, or hidden by a VPN, won't be found.
+- The player and this computer must be on the same network. Players on another network or VLAN won't be found. With a VPN, such as a Tailscale exit node, allow local network access. Shanty can still find Sonos, Denon and Marantz players, and any that answer a broadcast search, but others may be missed.
 - Pausing, playing or stopping on the player itself is followed. If a song is stopped part way through, Shanty waits instead of moving to the next one. Press Ctrl+P to carry on from the same place.
 - Volume changes (Ctrl+Up and Ctrl+Down) change the player's own volume. ReplayGain, crossfade and the sound output setting don't apply, because the player does the playing.
 - If the player accepts the next song in advance, albums play without gaps. Otherwise there may be a short pause between songs.
@@ -307,7 +307,7 @@ Passwords and keys are never written to the log. It can include error messages f
 
 **A station won't play.** Stations that use HLS aren't supported.
 
-**Play on another device finds nothing, or a player is found but stays silent.** Check that the player is on and on the same network, that your firewall allows Shanty on private networks, and that no VPN is capturing network traffic.
+**Play on another device finds nothing, or a player is found but stays silent.** Check that the player is on and on the same network, that your firewall allows Shanty on private networks, and that any VPN allows local network access.
 
 **Administration is missing on Navidrome.** You need an administrator account. Sign in with a password rather than an API key: an API key only gives access to the Subsonic API.
 
