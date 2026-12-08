@@ -483,8 +483,7 @@ mod tests {
 
     #[test]
     fn removing_the_last_song_while_repeating_comes_round() {
-        let mut q = Queue::default();
-        q.repeat = Repeat::All;
+        let mut q = Queue { repeat: Repeat::All, ..Queue::default() };
         q.replace(songs(&["a", "b"]), Some(1));
         q.remove(q.current().unwrap().key);
         assert_eq!(current(&q), "a");
