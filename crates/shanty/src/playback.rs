@@ -443,12 +443,12 @@ impl Player {
                 self.report("playing");
             }
             State::Stopped => {
+                // The next song still to play, or the first of all when there is none.
+                let next = self.queue.up_next().next().or_else(|| self.queue.entries().first()).map(|e| e.key);
                 if let Some(Loaded { what: Playing::Radio(station), .. }) = &self.current {
                     let station = station.clone();
                     self.play_radio(station);
-                } else if let Some(key) =
-                    self.queue.up_next().next().or_else(|| self.queue.entries().first()).map(|e| e.key)
-                {
+                } else if let Some(key) = next {
                     let start = self.resume_at.filter(|(k, _)| *k == key).map_or(0, |(_, ms)| ms);
                     self.play_entry(key, settings, start);
                 }
