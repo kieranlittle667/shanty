@@ -812,7 +812,8 @@ impl App {
             items.push(Item::Note(format!("{} after these", count(more as i64, "more song", "more songs"))));
         }
         if items.is_empty() {
-            vec![Item::Note("The queue is empty. Press Enter on a song or album to play it.".into())]
+            let why = if queue.is_empty() { "The queue is empty" } else { "Nothing more in the queue" };
+            vec![Item::Note(format!("{why}. Press Enter on a song or album to play it."))]
         } else {
             items
         }

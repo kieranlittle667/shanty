@@ -446,7 +446,8 @@ impl Player {
                 if let Some(Loaded { what: Playing::Radio(station), .. }) = &self.current {
                     let station = station.clone();
                     self.play_radio(station);
-                } else if let Some(key) = self.queue.current().or_else(|| self.queue.entries().first()).map(|e| e.key) {
+                } else if let Some(key) = self.queue.up_next().next().or_else(|| self.queue.entries().first()).map(|e| e.key)
+                {
                     let start = self.resume_at.filter(|(k, _)| *k == key).map_or(0, |(_, ms)| ms);
                     self.play_entry(key, settings, start);
                 }
@@ -470,6 +471,7 @@ impl Player {
 
     pub fn stop(&mut self) {
         self.report("stopped");
+        self.remember();
         self.engine.stop();
         self.current = None;
         self.next = None;
@@ -539,6 +541,19 @@ impl Player {
         self.unsaved = true;
         if self.current.as_ref().and_then(|c| c.key).is_some_and(|k| self.queue.index_of(k).is_none()) {
             self.stop();
+        }
+    }
+
+    /// Changes every copy held of a song, such as when it is starred or rated.
+    pub fn change_song(&mut self, id: &str, change: impl Fn(&mut Song)) {
+        self.queue.change_song(id, &change);
+        self.history.change_song(id, &change);
+        for loaded in self.current.iter_mut().chain(&mut self.next) {
+            if let Playing::Song(song) = &mut loaded.what
+                && song.id == id
+            {
+                change(song);
+            }
         }
     }
 
