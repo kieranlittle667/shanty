@@ -102,6 +102,16 @@ fn shuffle_after(entries: &mut [Entry], fixed: usize) {
     }
 }
 
+/// Some of `songs` chosen at random, in a random order. `count` is how many at most.
+pub fn sample(mut songs: Vec<Song>, count: usize) -> Vec<Song> {
+    for i in (1..songs.len()).rev() {
+        let j = (random() % (i as u64 + 1)) as usize;
+        songs.swap(i, j);
+    }
+    songs.truncate(count);
+    songs
+}
+
 impl Queue {
     pub fn entries(&self) -> &[Entry] {
         &self.entries
@@ -192,6 +202,44 @@ impl Queue {
             return false;
         }
         self.move_by(key, by)
+    }
+
+    /// Spreads `songs` through the songs still waiting to play. The one playing, and anything
+    /// already played, stay where they are, as does the order of what was waiting. Each new song
+    /// goes somewhere in its own share of what is left, so they are far apart but not at fixed
+    /// steps. Returns how many were added.
+    pub fn mix_in(&mut self, songs: Vec<Song>) -> usize {
+        let count = songs.len();
+        if count == 0 {
+            return 0;
+        }
+        let start = self.current_index().map_or(self.passed.min(self.entries.len()), |i| i + 1);
+        let waiting: Vec<Entry> = self.entries.drain(start..).collect();
+        let total = waiting.len() + count;
+        let mut places = (0..count).map(|k| {
+            let from = k * total / count;
+            let to = ((k + 1) * total / count).max(from + 1);
+            from + (random() % (to - from) as u64) as usize
+        });
+        let mut next_place = places.next();
+        let (mut waiting, mut songs) = (waiting.into_iter(), songs.into_iter());
+        let mut added = Vec::with_capacity(count);
+        for position in 0..total {
+            if next_place == Some(position) {
+                next_place = places.next();
+                if let Some(song) = songs.next() {
+                    let entry = self.make(song);
+                    added.push(entry.key);
+                    self.entries.push(entry);
+                }
+            } else if let Some(entry) = waiting.next() {
+                self.entries.push(entry);
+            }
+        }
+        if let Some(original) = &mut self.original {
+            original.extend(added);
+        }
+        count
     }
 
     /// Puts songs straight after the current one, in both orders. Returns the first one's key.
@@ -334,6 +382,73 @@ mod tests {
 
     fn current(q: &Queue) -> &str {
         &q.current().unwrap().song.id
+    }
+
+    fn ids(q: &Queue) -> Vec<String> {
+        q.entries().iter().map(|e| e.song.id.clone()).collect()
+    }
+
+    #[test]
+    fn mixed_in_songs_are_spread_through_what_is_waiting() {
+        let waiting: Vec<String> = (0..30).map(|n| format!("w{n}")).collect();
+        for _ in 0..50 {
+            let mut q = Queue::default();
+            let all: Vec<&str> = std::iter::once("now").chain(waiting.iter().map(String::as_str)).collect();
+            q.replace(songs(&all), Some(0));
+            assert_eq!(q.mix_in(songs(&["x0", "x1", "x2"])), 3);
+            let order = ids(&q);
+            assert_eq!(order.len(), 34);
+            assert_eq!(order[0], "now", "the song playing stays first");
+            // What was waiting keeps its order.
+            let kept: Vec<_> = order.iter().filter(|id| id.starts_with('w')).cloned().collect();
+            assert_eq!(kept, waiting);
+            // One new song in each third of what follows the one playing.
+            let places: Vec<usize> =
+                (0..3).map(|n| order.iter().position(|id| *id == format!("x{n}")).unwrap()).collect();
+            assert!(places.windows(2).all(|w| w[0] < w[1]), "{places:?}");
+            for (n, place) in places.iter().enumerate() {
+                assert!((n * 11 + 1..=n * 11 + 11).contains(place), "{places:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn mixing_into_a_queue_with_nothing_waiting_adds_them_at_the_end() {
+        let mut q = Queue::default();
+        q.replace(songs(&["a"]), Some(0));
+        q.mix_in(songs(&["x", "y"]));
+        assert_eq!(ids(&q), ["a", "x", "y"]);
+        let mut empty = Queue::default();
+        assert_eq!(empty.mix_in(songs(&["x"])), 1);
+        assert_eq!(empty.mix_in(Vec::new()), 0);
+    }
+
+    #[test]
+    fn mixed_in_songs_keep_what_has_played_and_follow_shuffle_off() {
+        let mut q = Queue::default();
+        q.replace(songs(&["a", "b", "c", "d"]), Some(2));
+        q.mix_in(songs(&["x"]));
+        assert_eq!(&ids(&q)[..3], ["a", "b", "c"]);
+        assert_eq!(current(&q), "c");
+        q.set_shuffle(true);
+        q.mix_in(songs(&["y"]));
+        q.set_shuffle(false);
+        let order = ids(&q);
+        assert!(order.contains(&"x".to_owned()) && order.contains(&"y".to_owned()));
+        assert_eq!(order.len(), 6);
+    }
+
+    #[test]
+    fn a_sample_is_some_of_the_songs_once_each() {
+        let names: Vec<String> = (0..20).map(|n| format!("s{n}")).collect();
+        let all = songs(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        let picked = sample(all.clone(), 5);
+        assert_eq!(picked.len(), 5);
+        let mut unique: Vec<_> = picked.iter().map(|s| s.id.clone()).collect();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), 5);
+        assert_eq!(sample(all, 100).len(), 20);
     }
 
     #[test]

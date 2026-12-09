@@ -4,7 +4,7 @@ use std::{path::PathBuf, rc::Rc, sync::Arc, sync::atomic::Ordering};
 
 use serde_json::{Value, json};
 use shanty_api::{Error, Result, Subsonic, models::Song, native::Native, safe_web_link};
-use shanty_core::files;
+use shanty_core::{files, queue::sample};
 use wxdragon::prelude::*;
 
 use crate::{
@@ -29,7 +29,7 @@ pub fn applies(action: Action, item: &Item, view: &View, state: &State) -> bool 
     let own_playlist_view = matches!(view, View::Playlist { .. });
     match action {
         A::Open => !matches!(item, Item::Note(_)),
-        A::PlayNow | A::PlayNext | A::AddToQueue => {
+        A::PlayNow | A::PlayNext | A::AddToQueue | A::MixIn => {
             item.playable() && !(matches!(item, Item::Radio(_)) && action != A::PlayNow)
         }
         A::AddToPlaylist => item.playable() && !matches!(item, Item::Radio(_) | Item::Episode(_)),
@@ -213,6 +213,7 @@ pub fn run(app: &Rc<App>, action: Action) {
         A::PlayNow => play_now(app, &item),
         A::PlayNext => enqueue(app, &item, true),
         A::AddToQueue => enqueue(app, &item, false),
+        A::MixIn => mix_into_queue(app, &item),
         A::AddToPlaylist => add_to_playlist(app, &item),
         A::SendToJukebox => send_to_jukebox(app, &item),
         A::Star => star(app, key, &item),
@@ -450,6 +451,47 @@ fn enqueue(app: &Rc<App>, item: &Item, next: bool) {
             app.queue_shown_changed();
             let place = if next { "to play next" } else { "to the queue" };
             app.say(&format!("Added {} {place}", count(number, "song", "songs")));
+        },
+    );
+}
+
+/// Spreads some of a playlist, or anything else with songs, through the queue's waiting songs.
+fn mix_into_queue(app: &Rc<App>, item: &Item) {
+    let Some(api) = app.api() else { return };
+    let Some(answers) =
+        form(&app.frame, "Mix into the queue", vec![text("&Songs to mix in (0 for all of them)", "10")])
+    else {
+        return;
+    };
+    let wanted = match answers.trimmed(0).parse::<usize>() {
+        Ok(0) => usize::MAX,
+        Ok(number) => number,
+        Err(_) => return app.alert("Enter a number of songs."),
+    };
+    let item = item.clone();
+    background(
+        app,
+        "Fetching songs",
+        move || songs_of(&item, &api),
+        move |app, songs| {
+            let added = {
+                let mut state = app.state.borrow_mut();
+                // Songs already in the queue aren't added a second time.
+                let present: std::collections::HashSet<String> =
+                    state.player.queue.entries().iter().map(|e| e.song.id.clone()).collect();
+                let fresh = songs.into_iter().filter(|s| !present.contains(&s.id)).collect();
+                let added = state.player.queue.mix_in(sample(fresh, wanted));
+                if added > 0 {
+                    state.player.queue_changed();
+                }
+                added
+            };
+            app.queue_shown_changed();
+            if added == 0 {
+                app.say("Nothing new to mix in. Every song is already in the queue.");
+            } else {
+                app.say(&format!("Mixed {} into the queue", count(added as i64, "song", "songs")));
+            }
         },
     );
 }
