@@ -55,6 +55,7 @@ fn a_real_song_plays_on_a_real_player() {
             client.stream(&id, &StreamOptions { format: Some("raw".into()), ..Default::default() })
         }),
         gain: 1.0,
+        level: None,
         live: false,
         server_seek: false,
         start_ms: 0,
@@ -93,6 +94,7 @@ fn track_for(api: &Arc<Subsonic>, song: &shanty_api::models::Song, token: u64) -
             client.stream(&id, &StreamOptions { format: Some("raw".into()), ..Default::default() })
         }),
         gain: 1.0,
+        level: None,
         live: false,
         server_seek: false,
         start_ms: 0,

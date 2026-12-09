@@ -175,7 +175,7 @@ How it works: the player cannot sign in to your server, so Shanty fetches each s
 - The first time, Windows or your firewall may ask whether to let Shanty accept connections. Allow it on private networks. Without that the player can't fetch songs.
 - The player and this computer must be on the same network. Players on another network or VLAN won't be found. With a VPN, such as a Tailscale exit node, allow local network access. Shanty can still find Sonos, Denon and Marantz players, and any that answer a broadcast search, but others may be missed.
 - Pausing, playing or stopping on the player itself is followed. If a song is stopped part way through, Shanty waits instead of moving to the next one. Press Ctrl+P to carry on from the same place.
-- Volume changes (Ctrl+Up and Ctrl+Down) change the player's own volume. ReplayGain, crossfade and the sound output setting don't apply, because the player does the playing.
+- Volume changes (Ctrl+Up and Ctrl+Down) change the player's own volume. ReplayGain, making songs the same volume, crossfade and the sound output setting don't apply, because the player does the playing.
 - If the player accepts the next song in advance, albums play without gaps. Otherwise there may be a short pause between songs.
 - Skipping within a song works with original files. For files the server converts, Shanty asks the server to start from the new position, which takes a moment.
 - Players differ in the formats they accept. If a song won't play, Shanty tries once more with a converted copy, as it does on this computer.
@@ -239,6 +239,7 @@ Open File > Settings (Ctrl+,). The available settings are:
 
 * **Highest bit rate**: have the server convert to MP3 to save data.
 * **Even out loudness with ReplayGain**, by song or by album. This needs ReplayGain tags in your files.
+* **Make all songs the same volume**: off, Quiet, Medium or Loud. Shanty measures how loud each song is and plays them all at that level, so a badly recorded quiet song is brought up to match the rest. Quiet and loud are about 4 dB either side of Medium. It doesn't change the sound of a song, only its volume, but a quiet recording that would have to be raised past full scale has its loudest peaks eased down so it can't distort. A song is measured the first time it plays, which can delay it for a moment, and the result is remembered in `loudness.jsonl` in Shanty's settings folder. The setting takes effect from the next song and replaces ReplayGain while it is on. It doesn't apply to radio, or to players on the network.
 * **Crossfade between songs**: off, or 2 to 12 seconds. With it on, the next song fades in as the current one fades out, so albums meant to play gapless will blend instead. It needs the song's length from the server, so it is skipped for radio and anything without one, and when you skip or pick a song yourself the change is immediate.
 * **Scrobble**: record what you listen to.
 * **Keep the queue on the server**: save and restore the queue and playback position. On by default.

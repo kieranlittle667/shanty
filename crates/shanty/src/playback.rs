@@ -1,6 +1,7 @@
 //! Ties the queue to the audio engine and tells the server what is being listened to.
 
 use std::{
+    path::Path,
     sync::Arc,
     thread,
     time::{Instant, SystemTime, UNIX_EPOCH},
@@ -12,7 +13,11 @@ use shanty_api::{
     public,
 };
 use shanty_core::{
-    audio::{About, Engine, Event, Opener, Playback, State, Track, remote::RemoteEngine},
+    audio::{
+        About, Engine, Event, Opener, Playback, State, Track,
+        loudness::{Cache, Level},
+        remote::RemoteEngine,
+    },
     config::{ReplayGainMode, Settings},
     queue::{History, Queue},
 };
@@ -98,6 +103,13 @@ pub struct Player {
     failures: u32,
     /// Where to start a queue entry restored from the server.
     resume_at: Option<(u64, u64)>,
+    /// How loud songs are, from when they were last played.
+    loudness: Cache,
+}
+
+/// What identifies a song's audio, so that a file replaced on the server is measured again.
+fn loudness_key(song: &Song) -> String {
+    format!("{}:{}:{}", song.id, song.size.unwrap_or(0), song.duration.unwrap_or(0))
 }
 
 /// Sends something to the server without waiting or bothering the user if it fails.
@@ -214,7 +226,13 @@ impl Player {
             unsaved: false,
             failures: 0,
             resume_at: None,
+            loudness: Cache::default(),
         }
+    }
+
+    /// Reads what earlier runs measured of the songs' loudness.
+    pub fn load_loudness(&mut self, dir: &Path) {
+        self.loudness = Cache::load(dir);
     }
 
     /// Takes over a queue saved elsewhere, ready to carry on but not playing.
@@ -333,10 +351,16 @@ impl Player {
             api.stream(&id, &options)
         });
         let token = self.token();
+        // Evening out the volume replaces ReplayGain, which would otherwise count twice.
+        let level = settings.normalise.target_lufs().map(|target_lufs| Level {
+            target_lufs,
+            known: self.loudness.get(&loudness_key(song)),
+        });
         let track = Track {
             token,
             open,
-            gain: gain(song, settings.replay_gain),
+            gain: if level.is_some() { 1.0 } else { gain(song, settings.replay_gain) },
+            level,
             live: false,
             server_seek: converted,
             start_ms,
@@ -419,6 +443,7 @@ impl Player {
             token,
             open,
             gain: 1.0,
+            level: None,
             live: true,
             server_seek: false,
             start_ms: 0,
@@ -733,6 +758,13 @@ impl Player {
                     self.current = None;
                 }
                 notices.push(Notice::Queue);
+            }
+            Event::Measured(token, loudness) => {
+                let song = [&self.current, &self.next].into_iter().flatten().find(|l| l.token == token);
+                if let Some(Loaded { what: Playing::Song(song), .. }) = song {
+                    let key = loudness_key(song);
+                    self.loudness.insert(key, loudness);
+                }
             }
             Event::DeviceLost(why) => {
                 tracing::warn!(why, "sound device lost");

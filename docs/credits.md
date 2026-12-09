@@ -30,6 +30,7 @@ This software is based in part on the work of the Independent JPEG Group.
 
 * [Symphonia](https://github.com/pdeljanov/Symphonia): the audio decoders, under the Mozilla Public License 2.0, used unmodified
 * [rodio](https://github.com/RustAudio/rodio) and [cpal](https://github.com/RustAudio/cpal): playback
+* [ebur128](https://github.com/sdroege/ebur128): measuring loudness to the EBU R128 standard, MIT
 * [souvlaki](https://github.com/Sinono3/souvlaki): media keys and the now-playing panel
 
 ## Network and security

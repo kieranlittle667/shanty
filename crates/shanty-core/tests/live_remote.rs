@@ -56,6 +56,7 @@ fn track_for(api: &Arc<Subsonic>, song: &Song, token: u64, convert: bool) -> Tra
             api.stream(&id, &options)
         }),
         gain: 1.0,
+        level: None,
         live: false,
         server_seek: convert,
         start_ms: 0,

@@ -3,6 +3,7 @@
 
 pub mod buffer;
 pub mod decode;
+pub mod loudness;
 pub mod remote;
 mod source;
 
@@ -25,6 +26,7 @@ use rodio::{
 };
 use shanty_api::MediaResponse;
 
+use loudness::{Level, Loudness};
 use source::Handle;
 
 /// Gets a song's audio, starting this many seconds in. The offset is only used to move about in
@@ -48,6 +50,8 @@ pub struct Track {
     pub open: Opener,
     /// Applied to every sample, for ReplayGain.
     pub gain: f32,
+    /// Bring the song to a set loudness. The song is measured first if it hasn't been.
+    pub level: Option<Level>,
     /// An endless stream, such as a radio station.
     pub live: bool,
     /// Whether the server can start the stream part way through.
@@ -81,7 +85,7 @@ pub trait Playback {
     fn shutdown(&self) {}
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// A song began to be heard.
     Started(u64),
@@ -90,6 +94,8 @@ pub enum Event {
     Failed(u64, String),
     /// A network player never asked for the song, so there is nothing wrong with the song.
     NoResponse(u64),
+    /// A song was measured, so it needn't be again.
+    Measured(u64, Loudness),
     /// The output device stopped working.
     DeviceLost(String),
 }
@@ -370,7 +376,7 @@ impl Worker {
         let by_server = track.server_seek && position_ms > 0;
         let offset_ms = if by_server { position_ms / 1000 * 1000 } else { 0 };
         let seek_to = if by_server || track.live { 0 } else { position_ms };
-        let (source, handle) = source::new(Arc::clone(&track.open), offset_ms / 1000, seek_to, track.gain, track.live);
+        let (source, handle) = source::new(Arc::clone(&track.open), offset_ms / 1000, seek_to, track.gain, track.live, track.level);
         let volume = amplitude(self.volume);
         let chained = self.current.as_ref().map(|c| Arc::clone(&c.player));
         let player = match self.open_output() {
@@ -585,6 +591,15 @@ impl Worker {
     /// Notices songs starting, finishing and failing.
     fn watch(&mut self) {
         self.crossfade();
+        let measured: Vec<_> = self
+            .current
+            .iter()
+            .chain(self.next.iter())
+            .filter_map(|loaded| loaded.handle.measured().map(|m| (loaded.track.token, m)))
+            .collect();
+        for (token, loudness) in measured {
+            self.emit(Event::Measured(token, loudness));
+        }
         if let Some(current) = &mut self.current
             && !current.announced
             && current.handle.started()
@@ -644,6 +659,7 @@ mod tests {
             token,
             open: source::tests::tone(6),
             gain: 1.0,
+            level: None,
             live: false,
             server_seek: false,
             start_ms: 0,
