@@ -455,9 +455,10 @@ impl Player {
             about: About::default(),
         };
         let loaded = Loaded { token, key: None, what: Playing::Radio(station), converted: true, converted_to: None };
+        // A station isn't part of the queue, but changes to the queue still waiting are kept.
+        let unsaved = self.unsaved;
         self.begin(track, loaded);
-        // A station isn't part of the queue.
-        self.unsaved = false;
+        self.unsaved = unsaved;
     }
 
     pub fn toggle(&mut self, settings: &Settings) {
