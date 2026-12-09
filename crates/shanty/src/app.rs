@@ -82,6 +82,8 @@ pub struct State {
     items: Vec<(String, Item)>,
     /// How far the current view has been fetched.
     offset: u32,
+    /// Whether another page is on its way, so it isn't asked for twice.
+    loading_more: bool,
     /// Whether a playlist or jukebox edit is still being saved. The rows' places are out of date
     /// until it is.
     pub editing_list: bool,
@@ -277,6 +279,7 @@ impl App {
                 section: 0,
                 items: Vec::new(),
                 offset: 0,
+                loading_more: false,
                 editing_list: false,
                 generation: 0,
                 last_save: Instant::now(),
@@ -754,10 +757,15 @@ impl App {
         let view = self.view();
         let (generation, api, native, offset) = {
             let mut state = self.state.borrow_mut();
+            if state.loading_more {
+                return;
+            }
+            state.loading_more = true;
             state.offset += PAGE;
             (state.generation, state.api.clone(), state.native.clone(), state.offset)
         };
         let Some(api) = api else {
+            self.state.borrow_mut().loading_more = false;
             return;
         };
         self.say("Loading more");
@@ -765,6 +773,7 @@ impl App {
         tasks::spawn(
             move || view.load(&api, native.as_deref(), offset),
             move |result| {
+                app.state.borrow_mut().loading_more = false;
                 if app.state.borrow().generation != generation {
                     return;
                 }
