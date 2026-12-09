@@ -403,7 +403,8 @@ mod tests {
             let kept: Vec<_> = order.iter().filter(|id| id.starts_with('w')).cloned().collect();
             assert_eq!(kept, waiting);
             // One new song in each third of what follows the one playing.
-            let places: Vec<usize> = (0..3).map(|n| order.iter().position(|id| *id == format!("x{n}")).unwrap()).collect();
+            let places: Vec<usize> =
+                (0..3).map(|n| order.iter().position(|id| *id == format!("x{n}")).unwrap()).collect();
             assert!(places.windows(2).all(|w| w[0] < w[1]), "{places:?}");
             for (n, place) in places.iter().enumerate() {
                 assert!((n * 11 + 1..=n * 11 + 11).contains(place), "{places:?}");

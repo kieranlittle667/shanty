@@ -458,7 +458,8 @@ fn enqueue(app: &Rc<App>, item: &Item, next: bool) {
 /// Spreads some of a playlist, or anything else with songs, through the queue's waiting songs.
 fn mix_into_queue(app: &Rc<App>, item: &Item) {
     let Some(api) = app.api() else { return };
-    let Some(answers) = form(&app.frame, "Mix into the queue", vec![text("&Songs to mix in (0 for all of them)", "10")])
+    let Some(answers) =
+        form(&app.frame, "Mix into the queue", vec![text("&Songs to mix in (0 for all of them)", "10")])
     else {
         return;
     };
