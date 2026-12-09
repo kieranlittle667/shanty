@@ -71,8 +71,8 @@ fn nsp_playlist(data: &[u8], file_name: &str) -> Result<Value> {
         return Err(Error::BadResponse("the file isn't a smart playlist".into()));
     };
     let name = rules.remove("name").filter(|n| n.as_str().is_some_and(|n| !n.is_empty()));
-    let comment = rules.remove("comment").unwrap_or_else(|| json!(""));
-    let public = rules.remove("public").unwrap_or_else(|| json!(false));
+    let comment = rules.remove("comment").unwrap_or(Value::String(String::new()));
+    let public = rules.remove("public").unwrap_or(Value::Bool(false));
     if !rules.contains_key("all") && !rules.contains_key("any") {
         return Err(Error::BadResponse("the file has no rules".into()));
     }
