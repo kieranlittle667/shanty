@@ -82,8 +82,6 @@ pub struct State {
     items: Vec<(String, Item)>,
     /// How far the current view has been fetched.
     offset: u32,
-    /// Whether another page is on its way, so it isn't asked for twice.
-    loading_more: bool,
     /// Whether a playlist or jukebox edit is still being saved. The rows' places are out of date
     /// until it is.
     pub editing_list: bool,
@@ -279,7 +277,6 @@ impl App {
                 section: 0,
                 items: Vec::new(),
                 offset: 0,
-                loading_more: false,
                 editing_list: false,
                 generation: 0,
                 last_save: Instant::now(),
