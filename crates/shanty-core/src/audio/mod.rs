@@ -376,7 +376,8 @@ impl Worker {
         let by_server = track.server_seek && position_ms > 0;
         let offset_ms = if by_server { position_ms / 1000 * 1000 } else { 0 };
         let seek_to = if by_server || track.live { 0 } else { position_ms };
-        let (source, handle) = source::new(Arc::clone(&track.open), offset_ms / 1000, seek_to, track.gain, track.live, track.level);
+        let (source, handle) =
+            source::new(Arc::clone(&track.open), offset_ms / 1000, seek_to, track.gain, track.live, track.level);
         let volume = amplitude(self.volume);
         let chained = self.current.as_ref().map(|c| Arc::clone(&c.player));
         let player = match self.open_output() {

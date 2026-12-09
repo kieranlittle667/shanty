@@ -352,10 +352,10 @@ impl Player {
         });
         let token = self.token();
         // Evening out the volume replaces ReplayGain, which would otherwise count twice.
-        let level = settings.normalise.target_lufs().map(|target_lufs| Level {
-            target_lufs,
-            known: self.loudness.get(&loudness_key(song)),
-        });
+        let level = settings
+            .normalise
+            .target_lufs()
+            .map(|target_lufs| Level { target_lufs, known: self.loudness.get(&loudness_key(song)) });
         let track = Track {
             token,
             open,

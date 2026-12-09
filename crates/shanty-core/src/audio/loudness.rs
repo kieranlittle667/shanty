@@ -166,7 +166,8 @@ impl Cache {
             && let Ok(mut line) = serde_json::to_string(&Line { key: key.clone(), loudness })
         {
             line.push('\n');
-            let written = OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| f.write_all(line.as_bytes()));
+            let written =
+                OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| f.write_all(line.as_bytes()));
             if let Err(error) = written {
                 tracing::warn!(%error, "couldn't save a loudness measurement");
             }
