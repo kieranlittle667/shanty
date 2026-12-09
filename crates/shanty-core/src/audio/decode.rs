@@ -108,3 +108,40 @@ impl Decoder {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use super::*;
+    use crate::audio::buffer;
+
+    /// A silent MP3 that opens with an ID3v2 tag holding `artwork` bytes of padding, as a large
+    /// embedded picture does.
+    fn mp3_with_tag(artwork: usize) -> Vec<u8> {
+        let mut data = b"ID3\x03\x00\x00".to_vec();
+        // The tag's size is stored in four bytes of seven bits each.
+        data.extend([21, 14, 7, 0].map(|shift| (artwork >> shift) as u8 & 0x7f));
+        data.resize(data.len() + artwork, 0);
+        // MPEG 1 layer III, 128 kbit/s, 44.1 kHz, stereo: every frame is 417 bytes.
+        for _ in 0..40 {
+            data.extend([0xff, 0xfb, 0x90, 0x00]);
+            data.resize(data.len() + 413, 0);
+        }
+        data
+    }
+
+    fn opens(file: Vec<u8>) -> Result<(), String> {
+        let length = file.len() as u64;
+        let (buffer, control) = buffer::start(Box::new(Cursor::new(file)), Some(length), false);
+        let mut decoder = Decoder::open(buffer, &control, "audio/mpeg")?;
+        decoder.next_block().map(|_| ())
+    }
+
+    #[test]
+    fn an_mp3_with_a_large_picture_in_its_tag_opens() {
+        assert_eq!(opens(mp3_with_tag(100)), Ok(()));
+        // Symphonia gives up looking for audio after 1 MiB unless it knows how to skip the tag.
+        assert_eq!(opens(mp3_with_tag(3 * 1024 * 1024)), Ok(()));
+    }
+}

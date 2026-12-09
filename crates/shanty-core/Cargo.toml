@@ -16,7 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 shanty-api.workspace = true
 shanty-upnp.workspace = true
-symphonia = { version = "0.6", default-features = false, features = ["aac", "adpcm", "alac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav", "aiff"] }
+symphonia = { version = "0.6", default-features = false, features = ["aac", "adpcm", "alac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav", "aiff", "all-meta"] }
 tracing.workspace = true
 url = "2.5"
 zeroize = "1.9"
