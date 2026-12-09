@@ -457,7 +457,13 @@ pub fn server_command(app: &Rc<App>, action: Action) {
                 return;
             };
             change(app, "Importing", "Playlist imported", move || {
-                native.import_m3u(&commands::read_small_file(&path)?)
+                let data = commands::read_small_file(&path)?;
+                if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("nsp")) {
+                    let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    native.import_nsp(&data, &name)
+                } else {
+                    native.import_m3u(&data)
+                }
             });
         }
         A::ChangePassword => change_password(app, api),
