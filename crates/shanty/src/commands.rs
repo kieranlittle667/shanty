@@ -474,6 +474,10 @@ fn mix_into_queue(app: &Rc<App>, item: &Item) {
         "Fetching songs",
         move || songs_of(&item, &api),
         move |app, songs| {
+            if songs.is_empty() {
+                app.say("There are no songs there.");
+                return;
+            }
             let added = {
                 let mut state = app.state.borrow_mut();
                 // Songs already in the queue aren't added a second time.
