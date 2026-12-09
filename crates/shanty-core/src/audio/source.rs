@@ -234,14 +234,20 @@ fn decode(
         match level.known {
             Some(known) => even_out(shared, known, level),
             // The whole song is read first, which is quick next to listening to it.
-            None if shared.seekable.load(Ordering::Acquire) => match measure(shared, &mut decoder) {
-                Ok(Some(measured)) => {
-                    even_out(shared, measured, level);
-                    *lock(&shared.measured) = Some(measured);
+            None if shared.seekable.load(Ordering::Acquire) => {
+                let (measured, complete) = measure(shared, &mut decoder);
+                // Back to the start even if part of the song was bad, so the rest still plays.
+                if !shared.cancelled.load(Ordering::Acquire) {
+                    decoder.seek(0)?;
                 }
-                Ok(None) => {}
-                Err(why) => tracing::warn!(why, "couldn't measure a song's loudness"),
-            },
+                if let Some(measured) = measured {
+                    even_out(shared, measured, level);
+                    // Part of a song isn't remembered as the whole of it.
+                    if complete && !control.failed() {
+                        *lock(&shared.measured) = Some(measured);
+                    }
+                }
+            }
             // Without that it plays as it is, and is measured as it goes for next time.
             None => meter = Some(Meter::new()),
         }
@@ -319,17 +325,20 @@ fn decode(
     }
 }
 
-/// Reads the whole song to measure it, then goes back to the start. `None` if it was cancelled.
-fn measure(shared: &Shared, decoder: &mut Decoder) -> Result<Option<Loudness>, String> {
+/// Reads the song to measure it. The second value is whether all of it could be read.
+fn measure(shared: &Shared, decoder: &mut Decoder) -> (Option<Loudness>, bool) {
     let mut meter = Meter::new();
-    while let Some(block) = decoder.next_block()? {
-        if shared.cancelled.load(Ordering::Acquire) {
-            return Ok(None);
+    loop {
+        match decoder.next_block() {
+            _ if shared.cancelled.load(Ordering::Acquire) => return (None, false),
+            Ok(Some(block)) => meter.add(&block),
+            Ok(None) => return (meter.finish(), true),
+            Err(why) => {
+                tracing::warn!(why, "couldn't measure all of a song's loudness");
+                return (meter.finish(), false);
+            }
         }
-        meter.add(&block);
     }
-    decoder.seek(0)?;
-    Ok(meter.finish())
 }
 
 fn even_out(shared: &Shared, loudness: Loudness, level: Level) {
@@ -583,6 +592,28 @@ pub(super) mod tests {
         let (loudness, handle) = heard_loudness(opener(sine_wav(0.03, 6)), level);
         assert!((loudness.lufs + 14.0).abs() < 0.5, "{loudness:?}");
         assert!(handle.measured().is_none());
+    }
+
+    #[test]
+    fn a_song_cut_short_is_not_remembered_as_measured() {
+        // The server promises more than it sends.
+        let file = wav(4);
+        let open: Opener = Arc::new(move |_| {
+            Ok(shanty_api::MediaResponse {
+                reader: Box::new(Cursor::new(file.clone())),
+                content_type: "audio/wav".into(),
+                content_length: Some(file.len() as u64 + 1000),
+                file_name: None,
+            })
+        });
+        let level = Level { target_lufs: -14.0, known: None };
+        let (mut source, handle) = new(open, 0, 0, 1.0, false, Some(level));
+        let started = Instant::now();
+        while !handle.started() && handle.failure().is_none() && started.elapsed() < Duration::from_secs(5) {
+            source.next();
+        }
+        assert!(handle.started() || handle.failure().is_some(), "nothing happened");
+        assert_eq!(handle.measured(), None);
     }
 
     #[test]
