@@ -64,6 +64,26 @@ pub struct Native {
     session: Session,
 }
 
+/// The playlist a `.nsp` file describes: its rules sit at the top level of the file, beside the
+/// name and comment, where the server expects them under `rules`.
+fn nsp_playlist(data: &[u8], file_name: &str) -> Result<Value> {
+    let Ok(Value::Object(mut rules)) = serde_json::from_slice(data) else {
+        return Err(Error::BadResponse("the file isn't a smart playlist".into()));
+    };
+    let name = rules.remove("name").filter(|n| n.as_str().is_some_and(|n| !n.is_empty()));
+    let comment = rules.remove("comment").unwrap_or(Value::String(String::new()));
+    let public = rules.remove("public").unwrap_or(Value::Bool(false));
+    if !rules.contains_key("all") && !rules.contains_key("any") {
+        return Err(Error::BadResponse("the file has no rules".into()));
+    }
+    Ok(json!({
+        "name": name.unwrap_or_else(|| json!(file_name)),
+        "comment": comment,
+        "public": public,
+        "rules": rules,
+    }))
+}
+
 /// Percent encodes one path segment, so an id can never add segments or a query.
 fn segment(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
@@ -258,6 +278,15 @@ impl Native {
             return Err(Error::TooLarge);
         }
         self.send(Method::Post, "playlist", &[], "audio/x-mpegurl", m3u).map(drop)
+    }
+
+    /// Makes a smart playlist from a `.nsp` file, which is not an M3U and so needs sending as its
+    /// rules. `file_name` names it if the file doesn't.
+    pub fn import_nsp(&self, data: &[u8], file_name: &str) -> Result<()> {
+        if data.len() > MAX_UPLOAD {
+            return Err(Error::TooLarge);
+        }
+        self.create("playlist", &nsp_playlist(data, file_name)?).map(drop)
     }
 
     pub fn export_m3u(&self, playlist_id: &str) -> Result<Vec<u8>> {
@@ -455,6 +484,20 @@ enum Method {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_smart_playlist_file_becomes_rules() {
+        let file = br#"{"name":"Loved","all":[{"is":{"loved":true}}],"sort":"title","limit":25}"#;
+        let made = nsp_playlist(file, "from file").unwrap();
+        assert_eq!(made["name"], "Loved");
+        assert_eq!(made["rules"]["all"][0]["is"]["loved"], true);
+        assert_eq!(made["rules"]["limit"], 25);
+        assert!(made["rules"].get("name").is_none());
+        let unnamed = nsp_playlist(br#"{"any":[]}"#, "from file").unwrap();
+        assert_eq!(unnamed["name"], "from file");
+        assert!(nsp_playlist(b"#EXTM3U", "x").is_err());
+        assert!(nsp_playlist(br#"{"name":"x"}"#, "x").is_err());
+    }
 
     #[test]
     fn ids_cannot_escape_their_path_segment() {
