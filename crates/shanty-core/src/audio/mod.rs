@@ -596,6 +596,8 @@ impl Worker {
             .current
             .iter()
             .chain(self.next.iter())
+            // One fading out may only now have been heard to its end.
+            .chain(self.fading.iter().map(|(f, _)| f))
             .filter_map(|loaded| loaded.handle.measured().map(|m| (loaded.track.token, m)))
             .collect();
         for (token, loudness) in measured {

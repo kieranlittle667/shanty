@@ -105,6 +105,9 @@ pub struct Player {
     resume_at: Option<(u64, u64)>,
     /// How loud songs are, from when they were last played.
     loudness: Cache,
+    /// The load and loudness key of the song just moved on from, which may still be fading out
+    /// when its measurement arrives.
+    faded: Option<(u64, String)>,
 }
 
 /// What identifies a song's audio, so that a file replaced on the server is measured again.
@@ -227,6 +230,7 @@ impl Player {
             failures: 0,
             resume_at: None,
             loudness: Cache::default(),
+            faded: None,
         }
     }
 
@@ -619,6 +623,9 @@ impl Player {
             if self.current.as_ref().map(|c| c.key) != self.next.as_ref().map(|n| n.key) {
                 self.remember();
             }
+            if let Some(Loaded { token, what: Playing::Song(song), .. }) = &self.current {
+                self.faded = Some((*token, loudness_key(song)));
+            }
             self.current = self.next.take();
             if let Some(key) = self.current.as_ref().and_then(|c| c.key) {
                 self.queue.select(key);
@@ -760,9 +767,12 @@ impl Player {
                 notices.push(Notice::Queue);
             }
             Event::Measured(token, loudness) => {
-                let song = [&self.current, &self.next].into_iter().flatten().find(|l| l.token == token);
-                if let Some(Loaded { what: Playing::Song(song), .. }) = song {
-                    let key = loudness_key(song);
+                let held = [&self.current, &self.next].into_iter().flatten().find(|l| l.token == token);
+                let key = match held {
+                    Some(Loaded { what: Playing::Song(song), .. }) => Some(loudness_key(song)),
+                    _ => self.faded.as_ref().filter(|(t, _)| *t == token).map(|(_, key)| key.clone()),
+                };
+                if let Some(key) = key {
                     self.loudness.insert(key, loudness);
                 }
             }
