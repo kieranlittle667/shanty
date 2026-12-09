@@ -33,6 +33,8 @@ pub type Open = Arc<dyn Fn() -> io::Result<Body> + Send + Sync>;
 struct Item {
     content_type: String,
     open: Open,
+    /// Whether the player has asked for the audio.
+    asked: Arc<AtomicBool>,
 }
 
 struct Shared {
@@ -127,8 +129,14 @@ impl Relay {
             .items
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(token, Item { content_type: content_type.to_owned(), open });
+            .insert(token, Item { content_type: content_type.to_owned(), open, asked: Arc::default() });
         Ok(format!("http://{}/{name}", self.address))
+    }
+
+    /// Whether the player has asked for the audio of a song given out by `publish`.
+    pub fn asked(&self, url: &str) -> bool {
+        let items = self.shared.items.lock().unwrap_or_else(PoisonError::into_inner);
+        token_of(url).and_then(|t| items.get(&t)).is_some_and(|item| item.asked.load(Ordering::Acquire))
     }
 
     /// Stops serving a song given out by `publish`.
@@ -213,6 +221,9 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
     let Some(item) = item else {
         return reply(&mut stream, "404 Not Found", &[]);
     };
+    if method == "GET" {
+        item.asked.store(true, Ordering::Release);
+    }
     let mut body = match (item.open)() {
         Ok(body) => body,
         Err(error) => {

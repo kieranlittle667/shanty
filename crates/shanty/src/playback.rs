@@ -723,6 +723,17 @@ impl Player {
                     self.failed(&why, settings, notices);
                 }
             }
+            Event::NoResponse(token) if is_current(token, &self.current) => {
+                self.engine.stop();
+                let player = self.target.as_deref().unwrap_or("The player");
+                let title = self.current.as_ref().map(|c| c.what.title()).unwrap_or_default();
+                notices.push(Notice::Error(format!("{player} didn't respond. Press Play to try {title} again.")));
+                // The queue stays where it is. A station is kept, as Play takes it from here.
+                if self.current.as_ref().is_some_and(|c| c.key.is_some()) {
+                    self.current = None;
+                }
+                notices.push(Notice::Queue);
+            }
             Event::DeviceLost(why) => {
                 tracing::warn!(why, "sound device lost");
                 notices.push(Notice::Message(match &self.target {
@@ -730,7 +741,7 @@ impl Player {
                     None => "The sound device changed, so playback is paused.".into(),
                 }));
             }
-            Event::Started(_) | Event::Ended(_) => {}
+            Event::Started(_) | Event::Ended(_) | Event::NoResponse(_) => {}
         }
     }
 

@@ -88,6 +88,8 @@ pub enum Event {
     /// A song finished and nothing was queued behind it.
     Ended(u64),
     Failed(u64, String),
+    /// A network player never asked for the song, so there is nothing wrong with the song.
+    NoResponse(u64),
     /// The output device stopped working.
     DeviceLost(String),
 }
