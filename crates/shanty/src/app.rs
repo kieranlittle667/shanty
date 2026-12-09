@@ -248,7 +248,8 @@ impl App {
         all.add_sizer(&buttons, 0, SizerFlag::Expand | SizerFlag::All, gap);
         panel.set_sizer(all, true);
 
-        let player = Player::new(&settings);
+        let mut player = Player::new(&settings);
+        player.load_loudness(&dir);
         let saved = settings.window;
         let maximized = settings.maximized;
         let app = Rc::new(Self {

@@ -5,7 +5,7 @@ use std::{
     num::NonZero,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
     },
     thread,
@@ -15,6 +15,7 @@ use std::{
 use super::{
     Opener, buffer,
     decode::{Block, Decoder},
+    loudness::{Level, Loudness, Meter, soft_limit},
 };
 
 /// Blocks decoded ahead, a few seconds' worth.
@@ -22,7 +23,6 @@ const AHEAD: usize = 64;
 /// Frames of silence played while waiting for data.
 const GAP_FRAMES: usize = 512;
 
-#[derive(Default)]
 struct Shared {
     cancelled: AtomicBool,
     started: AtomicBool,
@@ -40,6 +40,35 @@ struct Shared {
     fade_in_ms: AtomicU64,
     fade_out_ms: AtomicU64,
     download: Mutex<Option<buffer::Control>>,
+    /// The gain that evens out loudness, as the bits of an `f32`. One until the song is measured.
+    even_gain: AtomicU32,
+    /// Whether that gain pushes the loudest parts past full scale.
+    limit: AtomicBool,
+    /// What the decoder measured, until it is collected.
+    measured: Mutex<Option<Loudness>>,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            cancelled: AtomicBool::default(),
+            started: AtomicBool::default(),
+            finished: AtomicBool::default(),
+            waiting: AtomicBool::default(),
+            seekable: AtomicBool::default(),
+            generation: AtomicU64::default(),
+            seek_to: Mutex::default(),
+            base_ms: AtomicU64::default(),
+            played_us: AtomicU64::default(),
+            failure: Mutex::default(),
+            fade_in_ms: AtomicU64::default(),
+            fade_out_ms: AtomicU64::default(),
+            download: Mutex::default(),
+            even_gain: AtomicU32::new(1.0f32.to_bits()),
+            limit: AtomicBool::default(),
+            measured: Mutex::default(),
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -95,6 +124,11 @@ impl Handle {
         self.0.seekable.load(Ordering::Acquire)
     }
 
+    /// What was measured of this song, once, if it was.
+    pub fn measured(&self) -> Option<Loudness> {
+        lock(&self.0.measured).take()
+    }
+
     pub fn failure(&self) -> Option<String> {
         lock(&self.0.failure).clone()
     }
@@ -127,7 +161,14 @@ pub struct Source {
     fading_out: Option<(u64, u64)>,
 }
 
-pub fn new(open: Opener, offset_seconds: u64, seek_ms: u64, gain: f32, live: bool) -> (Source, Handle) {
+pub fn new(
+    open: Opener,
+    offset_seconds: u64,
+    seek_ms: u64,
+    gain: f32,
+    live: bool,
+    level: Option<Level>,
+) -> (Source, Handle) {
     let shared = Arc::new(Shared::default());
     let (sender, blocks) = mpsc::sync_channel(AHEAD);
     if seek_ms > 0 {
@@ -136,7 +177,7 @@ pub fn new(open: Opener, offset_seconds: u64, seek_ms: u64, gain: f32, live: boo
     }
     let decoding = Arc::clone(&shared);
     let spawned = thread::Builder::new().name("decode".into()).spawn(move || {
-        if let Err(why) = decode(&decoding, &sender, &open, offset_seconds, live)
+        if let Err(why) = decode(&decoding, &sender, &open, offset_seconds, live, level)
             && !decoding.cancelled.load(Ordering::Acquire)
         {
             *lock(&decoding.failure) = Some(why);
@@ -172,6 +213,7 @@ fn decode(
     open: &Opener,
     offset_seconds: u64,
     live: bool,
+    level: Option<Level>,
 ) -> Result<(), String> {
     let media = open(offset_seconds).map_err(|e| e.to_string())?;
     if shared.cancelled.load(Ordering::Acquire) {
@@ -186,6 +228,27 @@ fn decode(
     }
     let mut decoder = Decoder::open(buffer, &control, &media.content_type)?;
     shared.seekable.store(!live && media.content_length.is_some(), Ordering::Release);
+    // A song heard from part way in can't be measured, as only the rest of it is sent.
+    let mut meter = None;
+    if let Some(level) = level.filter(|_| !live && offset_seconds == 0) {
+        match level.known {
+            Some(known) => even_out(shared, known, level),
+            // The whole song is read first, which is quick next to listening to it.
+            None if shared.seekable.load(Ordering::Acquire) => match measure(shared, &mut decoder) {
+                Ok(Some(measured)) => {
+                    even_out(shared, measured, level);
+                    *lock(&shared.measured) = Some(measured);
+                }
+                Ok(None) => {}
+                Err(why) => tracing::warn!(why, "couldn't measure a song's loudness"),
+            },
+            // Without that it plays as it is, and is measured as it goes for next time.
+            None => meter = Some(Meter::new()),
+        }
+        if shared.cancelled.load(Ordering::Acquire) {
+            return Ok(());
+        }
+    }
     let mut generation = 0;
     let mut skip_until_us = None;
     let mut decoded_us = 0u64;
@@ -199,6 +262,7 @@ fn decode(
         if let Some(to) = request {
             generation = wanted;
             ended = false;
+            meter = None;
             if shared.seekable.load(Ordering::Acquire) {
                 decoder.seek(to)?;
                 skip_until_us = None;
@@ -215,6 +279,9 @@ fn decode(
             Some(block) => {
                 let frames = block.samples.len() as u64 / u64::from(block.channels);
                 decoded_us += frames * 1_000_000 / u64::from(block.rate);
+                if let Some(meter) = &mut meter {
+                    meter.add(&block);
+                }
                 if skip_until_us.is_some_and(|until| decoded_us < until) {
                     continue;
                 }
@@ -226,6 +293,9 @@ fn decode(
                     return Err("the connection dropped before the song finished".into());
                 }
                 ended = true;
+                if let Some(meter) = meter.take() {
+                    *lock(&shared.measured) = meter.finish();
+                }
                 Message::End(generation)
             }
         };
@@ -247,6 +317,25 @@ fn decode(
             }
         }
     }
+}
+
+/// Reads the whole song to measure it, then goes back to the start. `None` if it was cancelled.
+fn measure(shared: &Shared, decoder: &mut Decoder) -> Result<Option<Loudness>, String> {
+    let mut meter = Meter::new();
+    while let Some(block) = decoder.next_block()? {
+        if shared.cancelled.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        meter.add(&block);
+    }
+    decoder.seek(0)?;
+    Ok(meter.finish())
+}
+
+fn even_out(shared: &Shared, loudness: Loudness, level: Level) {
+    let plan = loudness.plan(level.target_lufs);
+    shared.even_gain.store(plan.gain.to_bits(), Ordering::Release);
+    shared.limit.store(plan.limit, Ordering::Release);
 }
 
 impl Source {
@@ -340,7 +429,9 @@ impl Iterator for Source {
         if self.at >= self.samples.len() || (stale && self.at.is_multiple_of(usize::from(self.channels))) {
             self.refill();
         }
-        Some((sample * self.gain * self.envelope).clamp(-1.0, 1.0))
+        let even = f32::from_bits(self.shared.even_gain.load(Ordering::Relaxed));
+        let level = sample * self.gain * even * self.envelope;
+        Some(if self.shared.limit.load(Ordering::Relaxed) { soft_limit(level) } else { level }.clamp(-1.0, 1.0))
     }
 }
 
@@ -407,7 +498,7 @@ pub(super) mod tests {
 
     /// A source on a steady tone.
     fn song(seconds: u32) -> (Source, Handle) {
-        new(tone(seconds), 0, 0, 1.0, false)
+        new(tone(seconds), 0, 0, 1.0, false, None)
     }
 
     /// The next sample of the song itself, waiting out the silence played while the decoder
@@ -427,6 +518,86 @@ pub(super) mod tests {
 
     fn take(source: &mut Source, count: usize) -> Vec<f32> {
         (0..count).map(|_| heard(source)).collect()
+    }
+
+    /// A stereo 16 bit WAV file holding a 1 kHz sine of this size.
+    fn sine_wav(amplitude: f32, seconds: u32) -> Vec<u8> {
+        let frames = RATE * seconds;
+        let mut data = Vec::new();
+        data.extend(b"RIFF");
+        data.extend((36 + frames * 4).to_le_bytes());
+        data.extend(b"WAVEfmt ");
+        data.extend(16u32.to_le_bytes());
+        data.extend(1u16.to_le_bytes());
+        data.extend(2u16.to_le_bytes());
+        data.extend(RATE.to_le_bytes());
+        data.extend((RATE * 4).to_le_bytes());
+        data.extend(4u16.to_le_bytes());
+        data.extend(16u16.to_le_bytes());
+        data.extend(b"data");
+        data.extend((frames * 4).to_le_bytes());
+        for n in 0..frames {
+            let sample = (amplitude * (n as f32 * 1000.0 * std::f32::consts::TAU / RATE as f32).sin() * 32767.0) as i16;
+            data.extend(sample.to_le_bytes());
+            data.extend(sample.to_le_bytes());
+        }
+        data
+    }
+
+    fn opener(file: Vec<u8>) -> Opener {
+        Arc::new(move |_| {
+            Ok(shanty_api::MediaResponse {
+                reader: Box::new(Cursor::new(file.clone())),
+                content_type: "audio/wav".into(),
+                content_length: Some(file.len() as u64),
+                file_name: None,
+            })
+        })
+    }
+
+    /// How loud a song is, as it comes out of a source.
+    fn heard_loudness(open: Opener, level: Option<Level>) -> (Loudness, Handle) {
+        let (mut source, handle) = new(open, 0, 0, 1.0, false, level);
+        let samples = take(&mut source, RATE as usize * 2 * 4);
+        let mut meter = Meter::new();
+        meter.add(&Block { samples, channels: 2, rate: RATE });
+        (meter.finish().expect("heard something"), handle)
+    }
+
+    #[test]
+    fn quiet_and_loud_songs_come_out_at_the_same_loudness() {
+        let level = Some(Level { target_lufs: -14.0, known: None });
+        for amplitude in [0.05, 0.3, 0.9] {
+            let (loudness, handle) = heard_loudness(opener(sine_wav(amplitude, 6)), level);
+            assert!((loudness.lufs + 14.0).abs() < 0.5, "{amplitude}: {loudness:?}");
+            let measured = handle.measured().expect("reported what it measured");
+            assert!((measured.lufs - 20.0 * amplitude.log10()).abs() < 0.3, "{measured:?}");
+            assert!(handle.measured().is_none(), "reported once");
+        }
+    }
+
+    #[test]
+    fn a_song_measured_before_is_not_measured_again() {
+        let known = Loudness { lufs: -30.0, peak: 0.03 };
+        let level = Some(Level { target_lufs: -14.0, known: Some(known) });
+        let (loudness, handle) = heard_loudness(opener(sine_wav(0.03, 6)), level);
+        assert!((loudness.lufs + 14.0).abs() < 0.5, "{loudness:?}");
+        assert!(handle.measured().is_none());
+    }
+
+    #[test]
+    fn without_a_level_songs_play_as_they_are() {
+        let (loudness, handle) = heard_loudness(opener(sine_wav(0.05, 6)), None);
+        assert!((loudness.lufs + 26.0).abs() < 0.3, "{loudness:?}");
+        assert!(handle.measured().is_none());
+    }
+
+    #[test]
+    fn a_quiet_song_is_never_pushed_past_full_scale() {
+        let level = Some(Level { target_lufs: 0.0, known: None });
+        let (mut source, _) = new(opener(sine_wav(0.9, 6)), 0, 0, 1.0, false, level);
+        let samples = take(&mut source, RATE as usize * 3);
+        assert!(samples.iter().all(|s| s.abs() <= 1.0));
     }
 
     #[test]

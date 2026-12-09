@@ -42,6 +42,29 @@ pub enum ReplayGainMode {
     Album,
 }
 
+/// How loud every song is made.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Normalise {
+    #[default]
+    Off,
+    Quiet,
+    Medium,
+    Loud,
+}
+
+impl Normalise {
+    /// The loudness in LUFS that songs are brought to, if this is on.
+    pub fn target_lufs(self) -> Option<f32> {
+        match self {
+            Self::Off => None,
+            Self::Quiet => Some(-18.0),
+            Self::Medium => Some(-14.0),
+            Self::Loud => Some(-10.0),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -52,6 +75,8 @@ pub struct Settings {
     /// Kilobits a second to ask the server to transcode to; 0 plays original files.
     pub max_bit_rate: u32,
     pub replay_gain: ReplayGainMode,
+    /// Measure each song and play them all at the same loudness. Used instead of ReplayGain.
+    pub normalise: Normalise,
     /// Seconds songs overlap at a change; 0 plays them one straight after another.
     pub crossfade_seconds: u32,
     pub scrobble: bool,
@@ -85,6 +110,7 @@ impl Default for Settings {
             volume: 80,
             max_bit_rate: 0,
             replay_gain: ReplayGainMode::Off,
+            normalise: Normalise::Off,
             crossfade_seconds: 0,
             scrobble: true,
             sync_queue: true,

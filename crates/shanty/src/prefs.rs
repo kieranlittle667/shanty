@@ -9,7 +9,7 @@ use std::{
 use key_chord::KeyChord;
 use shanty_core::{
     audio::{self, remote::RemoteEngine},
-    config::ReplayGainMode,
+    config::{Normalise, ReplayGainMode},
 };
 use shanty_upnp::Renderer;
 use wx_utils::shortcuts::{ShortcutModel, TabScope, prompt_for_shortcuts};
@@ -45,6 +45,16 @@ pub fn settings(app: &Rc<App>) {
                 ReplayGainMode::Off => 0,
                 ReplayGainMode::Track => 1,
                 ReplayGainMode::Album => 2,
+            },
+        ),
+        choice(
+            "Make all songs the same &volume",
+            &["Off", "Quiet", "Medium", "Loud"],
+            match current.normalise {
+                Normalise::Off => 0,
+                Normalise::Quiet => 1,
+                Normalise::Medium => 2,
+                Normalise::Loud => 3,
             },
         ),
         choice(
@@ -100,19 +110,25 @@ pub fn settings(app: &Rc<App>) {
             2 => ReplayGainMode::Album,
             _ => ReplayGainMode::Off,
         };
-        settings.crossfade_seconds = CROSSFADES.get(answers.chosen(2)).copied().unwrap_or(0);
-        settings.scrobble = answers.checked(3);
-        settings.sync_queue = answers.checked(4);
-        settings.announce_tracks = answers.checked(5);
-        settings.speak_lyrics = answers.checked(6);
-        settings.confirm_delete = answers.checked(7);
-        settings.seek_step_seconds = answers.trimmed(8).parse().unwrap_or(settings.seek_step_seconds).clamp(1, 600);
-        settings.volume_step = answers.trimmed(9).parse().unwrap_or(settings.volume_step).clamp(1, 50);
-        settings.download_folder = answers.trimmed(10);
-        LOG_LEVELS.get(answers.chosen(11)).copied().unwrap_or("warn").clone_into(&mut settings.log_level);
-        settings.queue_shown = QUEUE_SHOWN.get(answers.chosen(12)).copied().unwrap_or(100);
+        settings.normalise = match answers.chosen(2) {
+            1 => Normalise::Quiet,
+            2 => Normalise::Medium,
+            3 => Normalise::Loud,
+            _ => Normalise::Off,
+        };
+        settings.crossfade_seconds = CROSSFADES.get(answers.chosen(3)).copied().unwrap_or(0);
+        settings.scrobble = answers.checked(4);
+        settings.sync_queue = answers.checked(5);
+        settings.announce_tracks = answers.checked(6);
+        settings.speak_lyrics = answers.checked(7);
+        settings.confirm_delete = answers.checked(8);
+        settings.seek_step_seconds = answers.trimmed(9).parse().unwrap_or(settings.seek_step_seconds).clamp(1, 600);
+        settings.volume_step = answers.trimmed(10).parse().unwrap_or(settings.volume_step).clamp(1, 50);
+        settings.download_folder = answers.trimmed(11);
+        LOG_LEVELS.get(answers.chosen(12)).copied().unwrap_or("warn").clone_into(&mut settings.log_level);
+        settings.queue_shown = QUEUE_SHOWN.get(answers.chosen(13)).copied().unwrap_or(100);
         if cfg!(windows) {
-            settings.global_hotkeys = answers.checked(13);
+            settings.global_hotkeys = answers.checked(14);
         }
         if let Some(field) = updates_field {
             settings.check_updates = answers.checked(field);

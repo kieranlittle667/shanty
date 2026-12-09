@@ -588,6 +588,7 @@ mod tests {
             token,
             open: tone(1),
             gain: 1.0,
+            level: None,
             live: false,
             server_seek: false,
             start_ms: 0,
