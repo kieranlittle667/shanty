@@ -2644,7 +2644,7 @@ dependencies = [
 
 [[package]]
 name = "shanty"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "doorbell",
  "getrandom 0.4.3",
@@ -2669,7 +2669,7 @@ dependencies = [
 
 [[package]]
 name = "shanty-api"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "getrandom 0.4.3",
  "md-5",
@@ -2682,7 +2682,7 @@ dependencies = [
 
 [[package]]
 name = "shanty-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ebur128",
  "getrandom 0.4.3",
@@ -2700,7 +2700,7 @@ dependencies = [
 
 [[package]]
 name = "shanty-upnp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "getrandom 0.4.3",
  "if-addrs",
