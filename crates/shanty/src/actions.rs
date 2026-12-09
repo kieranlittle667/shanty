@@ -94,6 +94,7 @@ actions! {
     PlayNext = Item, "Play &next", "Ctrl+Shift+Enter";
     AddToQueue = Item, "Add to &queue", "Ctrl+E";
     AddToPlaylist = Item, "Add to play&list…", "Ctrl+Shift+A";
+    MixIn = Item, "&Mix into the queue…", "";
     Star = Item, "&Star or unstar", "Ctrl+S";
     Rate0 = Item, "No rating", "Ctrl+Shift+0";
     Rate1 = Item, "Rate 1 star", "Ctrl+1";
