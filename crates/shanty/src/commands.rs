@@ -133,6 +133,37 @@ pub fn change(app: &Rc<App>, doing: &str, message: &'static str, work: impl FnOn
     });
 }
 
+/// Whether an edit by position is still on its way, so another would hit the wrong row.
+fn still_editing(app: &App) -> bool {
+    let busy = app.state.borrow().editing_list;
+    if busy {
+        app.say("Still saving the last change.");
+    }
+    busy
+}
+
+/// As [`change`], for an edit that names a row by its place in the list.
+fn edit_list(
+    app: &Rc<App>,
+    doing: &'static str,
+    message: &'static str,
+    work: impl FnOnce() -> Result<()> + Send + 'static,
+) {
+    app.state.borrow_mut().editing_list = true;
+    app.status(doing);
+    let app = Rc::clone(app);
+    tasks::spawn(work, move |result| {
+        app.state.borrow_mut().editing_list = false;
+        match result {
+            Ok(()) => {
+                app.load(false);
+                app.say(message);
+            }
+            Err(error) => app.alert(&format!("{doing} failed. {error}")),
+        }
+    });
+}
+
 fn confirm(app: &App, question: &str) -> bool {
     if !app.state.borrow().settings.confirm_delete {
         return true;
@@ -811,11 +842,12 @@ fn delete(app: &Rc<App>, item: &Item) {
     }
     let Some(api) = app.api() else { return };
     match item.clone() {
+        Item::Entry { .. } if still_editing(app) => {}
         Item::Entry { position, .. } => match app.view() {
-            View::Playlist { id } => change(app, "Removing the song", "Removed from the playlist", move || {
+            View::Playlist { id } => edit_list(app, "Removing the song", "Removed from the playlist", move || {
                 api.update_playlist(&id, None, None, None, &[], &[position])
             }),
-            View::Jukebox => change(app, "Removing the song", "Removed from the jukebox", move || {
+            View::Jukebox => edit_list(app, "Removing the song", "Removed from the jukebox", move || {
                 api.jukebox_control("remove", Some(position), None, &[], None).map(drop)
             }),
             _ => {}
@@ -904,6 +936,7 @@ fn move_row(app: &Rc<App>, item: &Item, down: bool) {
                 None => app.say(if down { "Already last" } else { "Already first" }),
             }
         }
+        Item::Entry { .. } if still_editing(app) => {}
         Item::Entry { position, .. } => {
             let View::Playlist { id } = app.view() else { return };
             let ids: Vec<String> = app
@@ -921,9 +954,10 @@ fn move_row(app: &Rc<App>, item: &Item, down: bool) {
             };
             let Some(api) = app.api() else { return };
             let native = app.state.borrow().native.clone();
-            background(
-                app,
-                "Moving",
+            app.state.borrow_mut().editing_list = true;
+            app.status("Moving");
+            let app = Rc::clone(app);
+            tasks::spawn(
                 move || match native {
                     Some(native) => native.move_in_playlist(&id, from + 1, to + 1),
                     None => {
@@ -933,7 +967,12 @@ fn move_row(app: &Rc<App>, item: &Item, down: bool) {
                         api.create_playlist(Some(&id), None, &ids).map(drop)
                     }
                 },
-                move |app, ()| {
+                move |result: Result<()>| {
+                    app.state.borrow_mut().editing_list = false;
+                    if let Err(error) = result {
+                        app.alert(&format!("Moving failed. {error}"));
+                        return;
+                    }
                     app.load(false);
                     app.say(&format!("Position {}", to + 1));
                     // The selection follows the song once the list is back.
