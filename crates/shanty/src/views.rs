@@ -416,7 +416,7 @@ pub fn songs_of(item: &Item, api: &Subsonic) -> Result<Vec<Song>> {
             songs
         }
         Item::Playlist(p) => api.get_playlist(&p.id)?.entry,
-        Item::Genre(g) => api.get_songs_by_genre(&g.value, PAGE, 0, None)?,
+        Item::Genre(g) => genre_songs(api, &g.value)?,
         Item::Directory(d) => directory_songs(api, &d.id, 0)?,
         Item::Record { value, .. } => {
             let id = crate::items::field(value, "mediaFileId");
@@ -424,6 +424,21 @@ pub fn songs_of(item: &Item, api: &Subsonic) -> Result<Vec<Song>> {
         }
         _ => item.song().cloned().into_iter().collect(),
     })
+}
+
+/// Every song of a genre, which the server only hands out a page at a time.
+fn genre_songs(api: &Subsonic, genre: &str) -> Result<Vec<Song>> {
+    let mut songs = Vec::new();
+    // The limit stops a server that ignores the offset from being asked for ever.
+    for page in 0..200 {
+        let found = api.get_songs_by_genre(genre, PAGE, page * PAGE, None)?;
+        let last = found.len() < PAGE as usize;
+        songs.extend(found);
+        if last {
+            break;
+        }
+    }
+    Ok(songs)
 }
 
 fn directory_songs(api: &Subsonic, id: &str, depth: u32) -> Result<Vec<Song>> {
