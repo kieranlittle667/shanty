@@ -24,6 +24,9 @@ pub struct Decoder {
     format: Box<dyn FormatReader>,
     codec: Box<dyn AudioDecoder>,
     track: u32,
+    /// Carry on into a stream joined to the end of this one. Not for files that can be moved
+    /// about in, where moving would only reach the stream being played.
+    follows_chains: bool,
 }
 
 /// The usual file extension for a content type, to help detection.
@@ -38,6 +41,20 @@ fn extension_of(content_type: &str) -> Option<&'static str> {
         "audio/aiff" | "audio/x-aiff" => "aiff",
         _ => return None,
     })
+}
+
+/// A decoder for the audio in `format`, and the track it is on.
+fn codec_for(format: &dyn FormatReader) -> Result<(Box<dyn AudioDecoder>, u32), String> {
+    let track = format.default_track(TrackType::Audio).ok_or_else(|| "there is no audio in this file".to_owned())?;
+    let params = track
+        .codec_params
+        .as_ref()
+        .and_then(|p| p.audio())
+        .ok_or_else(|| "there is no audio in this file".to_owned())?;
+    let codec = symphonia::default::get_codecs()
+        .make_audio_decoder(params, &AudioDecoderOptions::default())
+        .map_err(|_| "this audio codec isn't supported".to_owned())?;
+    Ok((codec, track.id))
 }
 
 impl Decoder {
@@ -55,18 +72,9 @@ impl Decoder {
             .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
             .map_err(|_| "this audio format isn't recognised".to_owned())?;
         control.set_seekable();
-        let track =
-            format.default_track(TrackType::Audio).ok_or_else(|| "there is no audio in this file".to_owned())?;
-        let params = track
-            .codec_params
-            .as_ref()
-            .and_then(|p| p.audio())
-            .ok_or_else(|| "there is no audio in this file".to_owned())?;
-        let codec = symphonia::default::get_codecs()
-            .make_audio_decoder(params, &AudioDecoderOptions::default())
-            .map_err(|_| "this audio codec isn't supported".to_owned())?;
-        let track = track.id;
-        Ok(Self { format, codec, track })
+        let (codec, track) = codec_for(format.as_ref())?;
+        let follows_chains = !control.is_seekable();
+        Ok(Self { format, codec, track, follows_chains })
     }
 
     /// The next block, or `None` at the end.
@@ -77,6 +85,11 @@ impl Decoder {
                 Ok(Some(packet)) => packet,
                 Ok(None) => return Ok(None),
                 Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+                // The next of several streams joined end to end, as Ogg radio does for each song.
+                Err(Error::ResetRequired) if self.follows_chains => {
+                    (self.codec, self.track) = codec_for(self.format.as_ref())?;
+                    continue;
+                }
                 Err(_) => return Err("the audio stream broke off".to_owned()),
             };
             if packet.track_id != self.track {
@@ -136,6 +149,21 @@ mod tests {
         let (buffer, control) = buffer::start(Box::new(Cursor::new(file)), Some(length), false);
         let mut decoder = Decoder::open(buffer, &control, "audio/mpeg")?;
         decoder.next_block().map(|_| ())
+    }
+
+    /// Ogg radio sends each song as a new stream straight after the last.
+    #[test]
+    fn chained_ogg_streams_play_one_after_another() {
+        // 0.2 seconds at 22.05 kHz followed by 0.2 seconds at 32 kHz.
+        let file = include_bytes!("../../tests/data/chained.ogg").to_vec();
+        let (buffer, control) = buffer::start(Box::new(Cursor::new(file)), None, true);
+        let mut decoder = Decoder::open(buffer, &control, "audio/ogg").unwrap();
+        let mut seconds = std::collections::BTreeMap::new();
+        while let Some(block) = decoder.next_block().unwrap() {
+            *seconds.entry(block.rate).or_insert(0.0) += block.samples.len() as f32 / block.rate as f32;
+        }
+        assert_eq!(seconds.keys().copied().collect::<Vec<_>>(), [22_050, 32_000]);
+        assert!(seconds.values().all(|s| (0.15..0.25).contains(s)), "{seconds:?}");
     }
 
     #[test]

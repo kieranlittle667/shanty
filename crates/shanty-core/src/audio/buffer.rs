@@ -70,6 +70,10 @@ impl Control {
         }
     }
 
+    pub fn is_seekable(&self) -> bool {
+        self.0.seekable.load(Ordering::Acquire)
+    }
+
     /// Whether this is an MP4 file, once enough of it has arrived to tell. Its index may be at the
     /// end, so it can only be opened by seeking.
     pub fn is_mp4(&self) -> bool {
