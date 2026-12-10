@@ -1217,7 +1217,20 @@ impl App {
                 Notice::Lyric(line) => self.say(&line),
             }
         }
+        self.sync_media_position();
         self.save_queue_if_due();
+    }
+
+    /// Keeps the system's idea of the position right after a seek.
+    fn sync_media_position(&self) {
+        let media = self.state.borrow_mut().media.take();
+        let Some(mut media) = media else { return };
+        let (playing, status, position) = {
+            let state = self.state.borrow();
+            (state.player.playing().cloned(), state.player.state(), state.player.position_ms())
+        };
+        media.update(playing.as_ref(), status, position);
+        self.state.borrow_mut().media = Some(media);
     }
 
     fn now_playing(self: &Rc<Self>) {
