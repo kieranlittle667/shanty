@@ -8,7 +8,7 @@ The full licence texts of everything built into the program are in `THIRD-PARTY-
 
 [accessware](https://github.com/accessware) makes libraries for accessible desktop programs. Shanty relies on these, all under the MIT licence:
 
-* [quiet-list](https://github.com/accessware/quiet-list): the main list, whose rows can change without being read out again
+* [quiet-list](https://github.com/accessware/quiet-list): the main list on Windows and Linux, whose rows can change without being read out again
 * [live-region](https://github.com/trypsynth/live-region): messages spoken by your screen reader
 * [wx-utils](https://github.com/accessware/wx-utils): dialogs, shortcut editing and global shortcuts
 * [key-chord](https://github.com/trypsynth/key-chord): reading and writing keyboard shortcuts
@@ -23,6 +23,7 @@ The full licence texts of everything built into the program are in `THIRD-PARTY-
 
 * [wxWidgets](https://wxwidgets.org/): the native controls, under the [wxWindows Library Licence](https://wxwidgets.org/about/licence/)
 * [wxDragon](https://github.com/AllenDang/wxDragon): Rust bindings for wxWidgets, MIT or Apache 2.0
+* [objc2](https://github.com/madsmtm/objc2): talking to macOS, MIT
 
 This software is based in part on the work of the Independent JPEG Group.
 
