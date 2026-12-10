@@ -29,6 +29,8 @@ struct State {
     done: bool,
     failed: bool,
     cancelled: bool,
+    /// Readers that have been replaced and not yet dropped.
+    replaced: usize,
 }
 
 struct Shared {
@@ -82,6 +84,16 @@ impl Control {
             state = self.0.wait(state);
         }
         state.start == 0 && state.data.range(..state.data.len().min(8)).skip(4).eq(b"ftyp")
+    }
+
+    /// Another reader, from the start. Not for a live stream, whose past isn't kept, and only for
+    /// when the one before is finished with.
+    pub fn reread(&self) -> Buffer {
+        let mut state = self.0.lock();
+        state.position = 0;
+        state.replaced += 1;
+        drop(state);
+        Buffer(Arc::clone(&self.0))
     }
 
     /// Whether the download broke off, rather than finished.
@@ -215,6 +227,13 @@ impl MediaSource for Buffer {
 
 impl Drop for Buffer {
     fn drop(&mut self) {
+        let mut state = self.0.lock();
+        // Only the last reader's going stops the download.
+        if state.replaced > 0 {
+            state.replaced -= 1;
+            return;
+        }
+        drop(state);
         Control(Arc::clone(&self.0)).cancel();
     }
 }
