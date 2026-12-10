@@ -94,6 +94,8 @@ actions! {
     PlayNext = Item, "Play &next", "Ctrl+Shift+Enter";
     AddToQueue = Item, "Add to &queue", "Ctrl+E";
     AddToPlaylist = Item, "Add to play&list…", "Ctrl+Shift+A";
+    CopySongs = Item, "Cop&y songs", "Ctrl+C";
+    PasteSongs = Item, "Pas&te songs", "Ctrl+V";
     MixIn = Item, "&Mix into the queue…", "";
     Star = Item, "&Star or unstar", "Ctrl+S";
     Rate0 = Item, "No rating", "Ctrl+Shift+0";
@@ -203,6 +205,11 @@ impl Action {
 /// Whether a menu may claim this shortcut for the whole window. Keys that lists need for
 /// themselves are handled by the list instead.
 pub fn menu_may_claim(chord: &KeyChord) -> bool {
+    // Copy and paste stay with whatever has the focus, so text boxes keep their own on a Mac.
+    let copy_or_paste = chord.ctrl && !chord.alt && !chord.shift && matches!(chord.key.as_str(), "C" | "V");
+    if copy_or_paste {
+        return false;
+    }
     let function_key = chord.key.len() > 1 && chord.key.starts_with('F') && chord.key[1..].parse::<u8>().is_ok();
     chord.ctrl || chord.raw_ctrl || chord.alt || function_key
 }
@@ -241,5 +248,8 @@ mod tests {
         assert!(!menu_may_claim(&KeyChord::parse("Delete").unwrap()));
         assert!(menu_may_claim(&KeyChord::parse("F5").unwrap()));
         assert!(menu_may_claim(&KeyChord::parse("Ctrl+P").unwrap()));
+        assert!(!menu_may_claim(&Action::CopySongs.default_chord().unwrap()));
+        assert!(!menu_may_claim(&Action::PasteSongs.default_chord().unwrap()));
+        assert!(menu_may_claim(&Action::CopyLink.default_chord().unwrap()));
     }
 }

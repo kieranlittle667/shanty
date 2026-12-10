@@ -256,6 +256,19 @@ impl Queue {
         first
     }
 
+    /// Puts songs straight after the entry `key`, or at the end if there is no such entry.
+    pub fn insert_after(&mut self, key: u64, songs: Vec<Song>) {
+        let Some(index) = self.index_of(key) else {
+            return self.add(songs);
+        };
+        let entries: Vec<_> = songs.into_iter().map(|s| self.make(s)).collect();
+        if let Some(original) = &mut self.original {
+            let after = original.iter().position(|k| *k == key).map_or(original.len(), |i| i + 1);
+            original.splice(after..after, entries.iter().map(|e| e.key));
+        }
+        self.entries.splice(index + 1..index + 1, entries);
+    }
+
     /// Removes an entry. If it was current, the following one becomes current.
     pub fn remove(&mut self, key: u64) {
         let Some(index) = self.index_of(key) else {
@@ -386,6 +399,18 @@ mod tests {
 
     fn ids(q: &Queue) -> Vec<String> {
         q.entries().iter().map(|e| e.song.id.clone()).collect()
+    }
+
+    #[test]
+    fn songs_are_inserted_after_the_entry_named() {
+        let mut q = Queue::default();
+        q.replace(songs(&["a", "b", "c"]), Some(1));
+        let first = q.entries()[0].key;
+        q.insert_after(first, songs(&["x", "y"]));
+        assert_eq!(ids(&q), ["a", "x", "y", "b", "c"]);
+        assert_eq!(current(&q), "b", "the song playing doesn't change");
+        q.insert_after(u64::MAX, songs(&["z"]));
+        assert_eq!(ids(&q), ["a", "x", "y", "b", "c", "z"], "an entry that has gone means the end");
     }
 
     #[test]
