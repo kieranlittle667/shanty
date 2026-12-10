@@ -21,7 +21,9 @@ use key_chord::KeyChord;
 #[cfg(not(target_os = "macos"))]
 use quiet_list::QuietList;
 use quiet_list::Select;
-use shanty_api::{Auth, Error, ServerUrl, Subsonic, Zeroizing, events::read_events, models::Song, native::Native};
+use shanty_api::{
+    Auth, Error, ServerUrl, Subsonic, Zeroizing, events::read_events, models::Song, native::Native, subsonic::MAX_IDS,
+};
 use shanty_core::{
     audio::State as Audio,
     config::{AuthKind, Server, Settings},
@@ -177,7 +179,16 @@ fn rows(items: Vec<Item>) -> Vec<(String, Item)> {
 }
 
 /// A queue to save: where to, the songs, which is current and how far into it.
-type Snapshot = (Arc<Subsonic>, Vec<String>, Option<usize>, u64);
+type Snapshot = (Arc<Subsonic>, Option<Arc<Native>>, Vec<String>, Option<usize>, u64);
+
+/// Saves the queue. One too long for a Subsonic request goes to Navidrome's own API, which takes it
+/// in the body.
+fn save_queue((api, native, ids, current, position): Snapshot) -> Result<(), Error> {
+    match native {
+        Some(native) if ids.len() > MAX_IDS => native.save_queue(&ids, current.unwrap_or(0), position),
+        _ => api.save_play_queue(&ids, current, position),
+    }
+}
 
 struct Connected {
     api: Subsonic,
@@ -1341,7 +1352,7 @@ impl App {
         if queue.entries().iter().any(|e| !e.song.channel_id.is_empty()) {
             return None;
         }
-        Some((api, queue.song_ids(), queue.current_index(), position))
+        Some((api, state.native.clone(), queue.song_ids(), queue.current_index(), position))
     }
 
     fn save_queue_if_due(&self) {
@@ -1357,9 +1368,9 @@ impl App {
             state.player.unsaved = false;
             state.last_save = Instant::now();
         }
-        if let Some((api, ids, current, position)) = snapshot {
+        if let Some(snapshot) = snapshot {
             tasks::spawn(
-                move || api.save_play_queue(&ids, current, position),
+                move || save_queue(snapshot),
                 |result| {
                     if let Err(error) = result {
                         tracing::warn!(%error, "couldn't save the queue");
@@ -1391,11 +1402,11 @@ impl App {
         }
         self.connection.fetch_add(1, Ordering::SeqCst);
         self.save_settings();
-        if let Some((api, ids, current, position)) = snapshot {
+        if let Some(snapshot) = snapshot {
             // Give the server a moment, but never hold up closing for long.
             let (done, wait) = mpsc::channel();
             let started = thread::Builder::new().name("save".into()).spawn(move || {
-                if let Err(error) = api.save_play_queue(&ids, current, position) {
+                if let Err(error) = save_queue(snapshot) {
                     tracing::warn!(%error, "couldn't save the queue");
                 }
                 let _ = done.send(());

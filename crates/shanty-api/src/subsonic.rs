@@ -53,6 +53,13 @@ pub struct MediaResponse {
     pub file_name: Option<String>,
 }
 
+/// The most song IDs sent in one request. Servers built with current Go, Navidrome among them,
+/// refuse a request with more than 10,000 parameters.
+pub const MAX_IDS: usize = 5_000;
+
+/// Parameters longer than this together are sent in the body, however the server takes them.
+const MAX_QUERY: usize = 16 * 1024;
+
 pub struct Subsonic {
     server: ServerUrl,
     auth: Auth,
@@ -194,7 +201,9 @@ impl Subsonic {
         all.extend(params.iter().cloned());
         // A password being set goes in the body even when the server doesn't advertise form posts,
         // since addresses end up in access logs.
-        let result = if self.supports("formPost") || carries_password(params) {
+        // An address has a length limit, past which building the request panics.
+        let long = all.iter().map(|(name, value)| name.len() + value.len() + 2).sum::<usize>() > MAX_QUERY;
+        let result = if self.supports("formPost") || carries_password(params) || long {
             self.agent.post(url.as_str()).send_form(all.iter().map(|(k, v)| (*k, v.as_str())))
         } else {
             let mut request = self.agent.get(url.as_str());
@@ -503,17 +512,29 @@ impl Subsonic {
     }
 
     /// Makes a playlist from `name`, or replaces the songs of `playlist_id`.
+    ///
+    /// A new playlist can have any number of songs. Replacing goes in one request, so that a failure
+    /// leaves the playlist as it was.
     pub fn create_playlist(
         &self,
         playlist_id: Option<&str>,
         name: Option<&str>,
         song_ids: &[String],
     ) -> Result<Playlist> {
+        let first = if playlist_id.is_none() { song_ids.len().min(MAX_IDS) } else { song_ids.len() };
+        let (first, rest) = song_ids.split_at(first);
         let mut p = Vec::new();
         push_opt(&mut p, "playlistId", playlist_id);
         push_opt(&mut p, "name", name);
-        push_all(&mut p, "songId", song_ids);
-        self.fetch("createPlaylist", &p, "playlist")
+        push_all(&mut p, "songId", first);
+        let playlist: Playlist = self.fetch("createPlaylist", &p, "playlist")?;
+        if !rest.is_empty() {
+            if playlist.id.is_empty() {
+                return Err(Error::BadResponse("the new playlist has no ID, so not every song was added".into()));
+            }
+            self.update_playlist(&playlist.id, None, None, None, rest, &[])?;
+        }
+        Ok(playlist)
     }
 
     pub fn update_playlist(
@@ -529,9 +550,16 @@ impl Subsonic {
         push_opt(&mut p, "name", name);
         push_opt(&mut p, "comment", comment);
         push_opt(&mut p, "public", public);
-        push_all(&mut p, "songIdToAdd", add);
+        let (first, rest) = add.split_at(add.len().min(MAX_IDS));
+        push_all(&mut p, "songIdToAdd", first);
         p.extend(remove_indexes.iter().map(|i| ("songIndexToRemove", i.to_string())));
-        self.done("updatePlaylist", &p)
+        self.done("updatePlaylist", &p)?;
+        for more in rest.chunks(MAX_IDS) {
+            let mut p = one("playlistId", id);
+            push_all(&mut p, "songIdToAdd", more);
+            self.done("updatePlaylist", &p)?;
+        }
+        Ok(())
     }
 
     pub fn delete_playlist(&self, id: &str) -> Result<()> {
@@ -769,13 +797,16 @@ impl Subsonic {
         ids: &[String],
         gain: Option<f32>,
     ) -> Result<Jukebox> {
+        // Adding can go in several requests; each is answered with the jukebox as it then stands.
+        let (ids, rest) = if action == "add" { ids.split_at(ids.len().min(MAX_IDS)) } else { (ids, &[][..]) };
         let mut p = one("action", action);
         push_opt(&mut p, "index", index);
         push_opt(&mut p, "offset", offset);
         push_all(&mut p, "id", ids);
         push_opt(&mut p, "gain", gain);
         let key = if action == "get" { "jukeboxPlaylist" } else { "jukeboxStatus" };
-        self.fetch("jukeboxControl", &p, key)
+        let status = self.fetch("jukeboxControl", &p, key)?;
+        if rest.is_empty() { Ok(status) } else { self.jukebox_control(action, None, None, rest, None) }
     }
 
     // Internet radio.
@@ -986,6 +1017,61 @@ mod tests {
     fn secrets_are_not_printed() {
         let auth = Auth::Token { username: "someone".into(), password: Zeroizing::new("hunter2".into()) };
         assert!(!format!("{auth:?}").contains("hunter2"));
+    }
+
+    /// A server that answers `requests` requests and says what each one asked for.
+    fn server(requests: usize) -> (Subsonic, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let asked = std::thread::spawn(move || {
+            (0..requests)
+                .map(|_| {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut first = String::new();
+                    reader.read_line(&mut first).unwrap();
+                    let mut header = String::new();
+                    let mut length = 0;
+                    while reader.read_line(&mut header).unwrap() > 2 {
+                        if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                            length = value.trim().parse().unwrap();
+                        }
+                        header.clear();
+                    }
+                    // The parameters are in the address or the body.
+                    let mut sent = vec![0; length];
+                    std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
+                    first.push_str(&String::from_utf8(sent).unwrap());
+                    let body = r#"{"subsonic-response":{"status":"ok","playlist":{"id":"new"}}}"#;
+                    let length = body.len();
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}")
+                        .unwrap();
+                    first
+                })
+                .collect()
+        });
+        let server = ServerUrl::parse(&address, false).unwrap();
+        (Subsonic::new(server, Auth::ApiKey(Zeroizing::new("key".into()))).unwrap(), asked)
+    }
+
+    #[test]
+    fn long_lists_of_songs_go_in_several_requests() {
+        let ids: Vec<String> = (0..MAX_IDS * 2 + 1).map(|_| "s".into()).collect();
+        let count = |request: &str, name: &str| request.matches(name).count();
+
+        let (api, asked) = server(3);
+        api.update_playlist("p", None, None, None, &ids, &[]).unwrap();
+        let sent: Vec<usize> = asked.join().unwrap().iter().map(|r| count(r, "songIdToAdd=")).collect();
+        assert_eq!(sent, [MAX_IDS, MAX_IDS, 1]);
+
+        let (api, asked) = server(2);
+        api.create_playlist(None, Some("Long"), &ids[..=MAX_IDS]).unwrap();
+        let asked = asked.join().unwrap();
+        assert_eq!(count(&asked[0], "songId="), MAX_IDS);
+        assert!(asked[1].contains("updatePlaylist") && asked[1].contains("playlistId=new"));
+        assert_eq!(count(&asked[1], "songIdToAdd="), 1);
     }
 
     #[test]
