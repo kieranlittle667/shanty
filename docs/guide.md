@@ -81,7 +81,7 @@ These are the default shortcuts. Change them from File > Keyboard shortcuts. On 
 | Move in a list | Arrow keys, Home, End, Page Up, Page Down | Same |
 | Jump to a matching item | Type letters | Same |
 | Open selected item | Enter | Return |
-| Go back | Backspace / Alt+Left | Delete / Option+Left |
+| Go back | Backspace / Alt+Left | Delete / Command+Left Bracket / Option+Left |
 | Item context menu | Applications key / Shift+F10 | Shift+F10 or Item menu |
 | Refresh | F5 | F5 |
 | Search | Ctrl+F | Command+F |
@@ -208,7 +208,7 @@ The fields and operators are described in [Navidrome's documentation](https://ww
 
 ## Library and item commands
 
-Use Ctrl+F to search, or choose a section to browse. Each section remembers its position. For long lists, select **More results** and press Enter to load the next 500 rows. Use Go > Albums by year to filter albums.
+Use Ctrl+F to search, or choose a section to browse. Each section remembers its position. Press Enter on a section in the sections list to start again at its top. For long lists, select **More results** and press Enter to load the next 500 rows. Use Go > Albums by year to filter albums.
 
 The Item menu and context menu provide actions for the selected item. Depending on the item and server, these include starring, rating, similar songs, artist information, file tags, streaming information, playlist membership, cover art, uploading or removing pictures and refreshing metadata.
 
