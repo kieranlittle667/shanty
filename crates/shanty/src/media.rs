@@ -7,10 +7,12 @@ use std::{
     collections::BTreeMap,
     ffi::c_void,
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use key_chord::KeyChord;
+use shanty_api::Subsonic;
 use shanty_core::audio::State as Audio;
 use souvlaki::{
     MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection,
@@ -34,6 +36,9 @@ pub struct Media {
     /// Where the note of what is playing goes.
     #[cfg(target_os = "macos")]
     dir: PathBuf,
+    /// The cover kept for Airfoil, when Airfoil is used here.
+    #[cfg(target_os = "macos")]
+    cover: Option<crate::airfoil::Cover>,
 }
 
 /// A command given to a second copy of Shanty, for this one to carry out.
@@ -121,17 +126,29 @@ impl Media {
             told: (0, Instant::now()),
             #[cfg(target_os = "macos")]
             dir: PathBuf::new(),
+            #[cfg(target_os = "macos")]
+            cover: None,
         })
     }
 
     /// Offers what is playing to Airfoil too.
     #[cfg(target_os = "macos")]
     pub fn use_airfoil(&mut self, dir: PathBuf) {
-        crate::airfoil::install(&dir);
+        self.cover = crate::airfoil::install(&dir).then(|| crate::airfoil::Cover::new(&dir));
         self.dir = dir;
     }
 
-    pub fn update(&mut self, playing: Option<&Playing>, state: Audio, position_ms: u64) {
+    pub fn update(&mut self, api: Option<&Arc<Subsonic>>, playing: Option<&Playing>, state: Audio, position_ms: u64) {
+        #[cfg(target_os = "macos")]
+        if let Some(cover) = &mut self.cover {
+            let id = match playing {
+                Some(Playing::Song(s)) => s.cover_art.as_str(),
+                _ => "",
+            };
+            cover.show(api, id);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = api;
         let (title, artist, album, length) = match playing {
             Some(Playing::Song(s)) => (
                 clean(s.display_title()),
