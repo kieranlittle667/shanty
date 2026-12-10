@@ -5,6 +5,8 @@
 
 mod actions;
 mod admin;
+#[cfg(target_os = "macos")]
+mod airfoil;
 mod app;
 mod commands;
 mod dialogs;
@@ -29,9 +31,18 @@ use wx_utils::post_to_ui;
 use wxdragon::prelude::*;
 
 fn main() {
-    // One copy at a time: a second start brings the first forward.
-    let door = match doorbell::ring("shanty", &[] as &[&str]) {
+    // One copy at a time: a second start brings the first forward, or tells it what to do.
+    let commands: Vec<String> = std::env::args().skip(1).filter(|a| media::OPTIONS.contains(&a.as_str())).collect();
+    // The copies find each other through the temporary folder, which a remote login isn't told.
+    #[cfg(target_os = "macos")]
+    if !commands.is_empty() && std::env::var_os("TMPDIR").is_none() {
+        rerun_with_temp_dir(&commands);
+        return;
+    }
+    let door = match doorbell::ring("shanty", &commands) {
         Ok(Ring::Delivered) => return,
+        // Nothing is running to be told.
+        Ok(Ring::First(_)) if !commands.is_empty() => return,
         Ok(Ring::First(door)) => Some(door),
         Err(_) => None,
     };
@@ -43,19 +54,32 @@ fn main() {
         }
     };
     let settings = Settings::load(&dir);
+    #[cfg(target_os = "macos")]
+    let airfoil_dir = dir.clone();
     let _log = Logkeeper::new(&dir, "shanty")
         .with_crates(["shanty", "shanty_core", "shanty_api", "shanty_upnp"])
         .init(prefs::log_level(&settings.log_level));
 
     let started = wxdragon::main(move |_| {
         let window = app::App::open(settings, dir);
-        let media = media::Media::new(window.frame.get_handle().cast());
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        let mut media = media::Media::new(window.frame.get_handle().cast());
+        #[cfg(target_os = "macos")]
+        if let Some(media) = &mut media {
+            media.use_airfoil(airfoil_dir);
+        }
         window.state.borrow_mut().media = media;
         window.start_timer();
         media::apply_hotkeys(&window);
         update::at_startup(&window);
         if let Some(door) = door {
-            door.listen(|_| {
+            door.listen(|message| {
+                if !message.is_empty() {
+                    for option in &message {
+                        media::remote(option);
+                    }
+                    return;
+                }
                 post_to_ui(|| {
                     app::with_app(|app| {
                         app.frame.iconize(false);
@@ -73,5 +97,17 @@ fn main() {
     if let Err(error) = started {
         tracing::error!(%error, "couldn't start the interface");
         std::process::exit(1);
+    }
+}
+
+/// Starts again knowing where the user's temporary folder is.
+#[cfg(target_os = "macos")]
+fn rerun_with_temp_dir(commands: &[String]) {
+    use std::process::Command;
+    let Ok(found) = Command::new("getconf").arg("DARWIN_USER_TEMP_DIR").output() else { return };
+    let folder = String::from_utf8_lossy(&found.stdout);
+    let Ok(program) = std::env::current_exe() else { return };
+    if !folder.trim().is_empty() {
+        let _ = Command::new(program).args(commands).env("TMPDIR", folder.trim()).status();
     }
 }

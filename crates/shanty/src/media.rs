@@ -1,7 +1,14 @@
 //! The system's media keys and now-playing panel, and optional shortcuts that work from any
 //! program.
 
-use std::{collections::BTreeMap, ffi::c_void, rc::Rc, time::Duration};
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    ffi::c_void,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use key_chord::KeyChord;
 use shanty_core::audio::State as Audio;
@@ -22,7 +29,39 @@ pub struct Media {
     /// The title, artist and album last given to the system.
     shown: [String; 3],
     state: Option<Audio>,
+    /// The position last given to the system, and when.
+    told: (u64, Instant),
+    /// Where the note of what is playing goes.
+    #[cfg(target_os = "macos")]
+    dir: PathBuf,
 }
+
+/// A command given to a second copy of Shanty, for this one to carry out.
+pub fn remote(option: &str) -> bool {
+    let event = match option {
+        "--play-pause" => MediaControlEvent::Toggle,
+        "--play" => MediaControlEvent::Play,
+        "--pause" => MediaControlEvent::Pause,
+        "--next" => MediaControlEvent::Next,
+        "--previous" => MediaControlEvent::Previous,
+        "--stop" => MediaControlEvent::Stop,
+        "--volume-up" => {
+            post_to_ui(|| with_app(|app| app.run(Action::VolumeUp)));
+            return true;
+        }
+        "--volume-down" => {
+            post_to_ui(|| with_app(|app| app.run(Action::VolumeDown)));
+            return true;
+        }
+        _ => return false,
+    };
+    post_to_ui(move || handle(event));
+    true
+}
+
+/// The options [`remote`] knows.
+pub const OPTIONS: [&str; 8] =
+    ["--play-pause", "--play", "--pause", "--next", "--previous", "--stop", "--volume-up", "--volume-down"];
 
 fn handle(event: MediaControlEvent) {
     with_app(|app| match event {
@@ -75,7 +114,21 @@ impl Media {
             .attach(|event| post_to_ui(move || handle(event)))
             .inspect_err(|error| tracing::warn!(?error, "media keys aren't available"))
             .ok()?;
-        Some(Self { controls, shown: Default::default(), state: None })
+        Some(Self {
+            controls,
+            shown: Default::default(),
+            state: None,
+            told: (0, Instant::now()),
+            #[cfg(target_os = "macos")]
+            dir: PathBuf::new(),
+        })
+    }
+
+    /// Offers what is playing to Airfoil too.
+    #[cfg(target_os = "macos")]
+    pub fn use_airfoil(&mut self, dir: PathBuf) {
+        crate::airfoil::install(&dir);
+        self.dir = dir;
     }
 
     pub fn update(&mut self, playing: Option<&Playing>, state: Audio, position_ms: u64) {
@@ -90,7 +143,10 @@ impl Media {
             None => Default::default(),
         };
         let now = [title, artist, album];
-        if self.shown != now {
+        let changed = self.shown != now;
+        if changed {
+            #[cfg(target_os = "macos")]
+            crate::airfoil::note(&self.dir, &now, length.unwrap_or(0));
             let some = |s: &'_ String| (!s.is_empty()).then(|| s.clone());
             let (title, artist, album) = (some(&now[0]), some(&now[1]), some(&now[2]));
             let result = self.controls.set_metadata(MediaMetadata {
@@ -112,12 +168,28 @@ impl Media {
             Audio::Paused => MediaPlayback::Paused { progress },
             Audio::Stopped => MediaPlayback::Stopped,
         };
-        if self.state != Some(state) {
+        // The system counts the time on from what it was last told, so it only needs telling again
+        // after a change or a jump. New details also lose it the position.
+        let (told, at) = self.told;
+        let expected = if matches!(state, Audio::Playing) {
+            told.saturating_add(u64::try_from(at.elapsed().as_millis()).unwrap_or(0))
+        } else {
+            told
+        };
+        if changed || self.state != Some(state) || position_ms.abs_diff(expected) > 2000 {
             if let Err(error) = self.controls.set_playback(playback) {
                 tracing::debug!(?error, "couldn't update the media panel");
             }
             self.state = Some(state);
+            self.told = (position_ms, Instant::now());
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Media {
+    fn drop(&mut self) {
+        crate::airfoil::note(&self.dir, &Default::default(), 0);
     }
 }
 

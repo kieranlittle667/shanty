@@ -244,6 +244,20 @@ The **Server** menu has server information, library scans, changing your passwor
 
 Administrators on Navidrome get an **Administration** section for users, players, libraries, transcoding, plugins, missing files, tags and listening history. F2 edits, Ctrl+N creates, Delete removes, and Ctrl+F filters by name.
 
+## Controlling Shanty from outside
+
+Media keys and the system's now-playing panel (Control Centre on a Mac) show what is playing and control it.
+
+With Airfoil on a Mac, start Shanty once, then restart Airfoil and choose Shanty as the source. Airfoil gets the title, artist and album, and Airfoil Satellite on another device can play, pause and skip. The first time, macOS may ask whether to let Airfoil control or read from other things: allow it.
+
+You can also control a running copy from a terminal or over SSH:
+
+```
+/Applications/Shanty.app/Contents/MacOS/Shanty --play-pause
+```
+
+The options are `--play-pause`, `--play`, `--pause`, `--next`, `--previous`, `--stop`, `--volume-up` and `--volume-down`.
+
 ## Settings
 
 Open File > Settings (Ctrl+,). The available settings are:
