@@ -33,6 +33,8 @@ pub fn applies(action: Action, item: &Item, view: &View, state: &State) -> bool 
             item.playable() && !(matches!(item, Item::Radio(_)) && action != A::PlayNow)
         }
         A::AddToPlaylist => item.playable() && !matches!(item, Item::Radio(_) | Item::Episode(_)),
+        A::CopySongs => item.playable() && !matches!(item, Item::Radio(_) | Item::Episode(_)),
+        A::PasteSongs => !state.copied.is_empty() && matches!(view, View::Queue | View::Playlist { .. }),
         A::SendToJukebox => item.playable() && !in_jukebox && !matches!(item, Item::Radio(_) | Item::Episode(_)),
         A::Star | A::Rate0 | A::Rate1 | A::Rate2 | A::Rate3 | A::Rate4 | A::Rate5 => {
             item.annotation_id().is_some() && !matches!(item, Item::Episode(_))
@@ -146,9 +148,10 @@ fn still_editing(app: &App) -> bool {
 fn edit_list(
     app: &Rc<App>,
     doing: &'static str,
-    message: &'static str,
+    message: impl Into<String>,
     work: impl FnOnce() -> Result<()> + Send + 'static,
 ) {
+    let message = message.into();
     app.state.borrow_mut().editing_list = true;
     app.status(doing);
     let app = Rc::clone(app);
@@ -157,7 +160,7 @@ fn edit_list(
         match result {
             Ok(()) => {
                 app.load(false);
-                app.say(message);
+                app.say(&message);
             }
             Err(error) => app.alert(&format!("{doing} failed. {error}")),
         }
@@ -208,6 +211,8 @@ pub fn run(app: &Rc<App>, action: Action) {
         A::ClearQueue => return clear_queue(app),
         A::SaveQueue => return save_queue_as_playlist(app),
         A::LoadQueue => return fetch_queue(app),
+        // Works on an empty queue or playlist too, where there's no song to be on.
+        A::PasteSongs => return paste_songs(app),
         A::Search => return search(app),
         A::FilterYears => return filter_years(app),
         A::New => return crate::admin::new_thing(app),
@@ -246,6 +251,7 @@ pub fn run(app: &Rc<App>, action: Action) {
         A::AddToQueue => enqueue(app, &item, false),
         A::MixIn => mix_into_queue(app, &item),
         A::AddToPlaylist => add_to_playlist(app, &item),
+        A::CopySongs => copy_songs(app, &item),
         A::SendToJukebox => send_to_jukebox(app, &item),
         A::Star => star(app, key, &item),
         A::Rate0 => rate(app, key, &item, 0),
@@ -806,6 +812,98 @@ fn add_to_playlist(app: &Rc<App>, item: &Item) {
     );
 }
 
+/// Remembers a row's songs, to be pasted into the queue or a playlist.
+fn copy_songs(app: &Rc<App>, item: &Item) {
+    let Some(api) = app.api() else { return };
+    let item = item.clone();
+    background(
+        app,
+        "Fetching songs",
+        move || songs_of(&item, &api),
+        |app, songs| {
+            if songs.is_empty() {
+                app.say("There are no songs there.");
+                return;
+            }
+            let number = songs.len() as i64;
+            app.state.borrow_mut().copied = songs;
+            app.say(&format!("Copied {}", count(number, "song", "songs")));
+        },
+    );
+}
+
+/// Puts the copied songs after the selected row of the queue or of a playlist.
+fn paste_songs(app: &Rc<App>) {
+    let songs = app.state.borrow().copied.clone();
+    if songs.is_empty() {
+        app.say("No songs have been copied.");
+        return;
+    }
+    let pasted = format!("Pasted {}", count(songs.len() as i64, "song", "songs"));
+    let selected = app.selected();
+    match app.view() {
+        View::Queue => {
+            {
+                let mut state = app.state.borrow_mut();
+                match selected {
+                    Some((_, Item::Queued { key, .. })) => state.player.queue.insert_after(key, songs),
+                    _ => state.player.queue.add(songs),
+                }
+                state.player.queue_changed();
+            }
+            app.queue_shown_changed();
+            app.say(&pasted);
+        }
+        View::Playlist { id } => paste_into_playlist(app, id, selected, songs, pasted),
+        _ => app.say("Songs can be pasted into the queue or a playlist."),
+    }
+}
+
+fn paste_into_playlist(app: &Rc<App>, id: String, selected: Option<(String, Item)>, songs: Vec<Song>, pasted: String) {
+    if still_editing(app) {
+        return;
+    }
+    let Some(api) = app.api() else { return };
+    let native = app.state.borrow().native.clone();
+    let mut ids: Vec<String> = app
+        .items()
+        .into_iter()
+        .filter_map(|(_, i)| match i {
+            Item::Entry { song, .. } => Some(song.id),
+            _ => None,
+        })
+        .collect();
+    let at = match selected {
+        Some((key, Item::Entry { position, .. })) => {
+            app.select_on_load(&key);
+            position + 1
+        }
+        _ => ids.len(),
+    };
+    let added: Vec<String> = songs.into_iter().map(|s| s.id).collect();
+    let length = ids.len();
+    edit_list(app, "Pasting", pasted, move || {
+        if at >= length {
+            return api.update_playlist(&id, None, None, None, &added, &[]);
+        }
+        match native {
+            // Adding puts songs at the end, so each is then moved up to its place.
+            Some(native) => {
+                let count = native.add_to_playlist(&id, &added, &[], &[], &[])?;
+                for offset in 0..usize::try_from(count).unwrap_or(0) {
+                    native.move_in_playlist(&id, length + offset + 1, at + offset + 1)?;
+                }
+                Ok(())
+            }
+            None => {
+                ids.splice(at..at, added);
+                // Creating over an existing playlist replaces its songs.
+                api.create_playlist(Some(&id), None, &ids).map(drop)
+            }
+        }
+    });
+}
+
 fn send_to_jukebox(app: &Rc<App>, item: &Item) {
     let Some(api) = app.api() else { return };
     let item = item.clone();
@@ -973,10 +1071,10 @@ fn move_row(app: &Rc<App>, item: &Item, down: bool) {
                         app.alert(&format!("Moving failed. {error}"));
                         return;
                     }
+                    // The selection follows the song once the list is back.
+                    app.select_on_load(&format!("entry:{to}"));
                     app.load(false);
                     app.say(&format!("Position {}", to + 1));
-                    // The selection follows the song once the list is back.
-                    app.select(&format!("entry:{to}"));
                 },
             );
         }

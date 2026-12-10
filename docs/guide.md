@@ -82,6 +82,8 @@ These are the default shortcuts. Change them from File > Keyboard shortcuts. On 
 | Jump to a matching item | Type letters | Same |
 | Open selected item | Enter | Return |
 | Go back | Backspace / Alt+Left | Delete / Command+Left Bracket / Option+Left |
+| Copy songs | Ctrl+C | Command+C |
+| Paste songs | Ctrl+V | Command+V |
 | Item context menu | Applications key / Shift+F10 | Shift+F10 or Item menu |
 | Refresh | F5 | F5 |
 | Search | Ctrl+F | Command+F |
@@ -195,6 +197,14 @@ How it works: the player cannot sign in to your server, so Shanty fetches each s
 With **Keep the queue on the server** enabled, Shanty saves the queue and playback position and restores them on connection. Press Space to resume. Use Playback > Fetch the queue saved on the server to retrieve a queue saved by another client.
 
 ## Playlists
+
+To copy songs from one place to another:
+
+1. Select a song, album, artist or playlist and press Ctrl+C (Command+C on a Mac).
+2. Open the queue or a playlist and select the row the songs should follow.
+3. Press Ctrl+V (Command+V).
+
+On an empty queue or playlist, the songs are simply added. Copied songs are only pasted within Shanty.
 
 In the Playlists section, Ctrl+N makes a playlist, F2 renames it or makes it public, and Delete removes it. Inside a playlist, Delete removes a song and Alt+Up or Alt+Down moves it.
 

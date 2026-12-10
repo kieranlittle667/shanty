@@ -19,7 +19,7 @@ use std::{
 
 use key_chord::KeyChord;
 use quiet_list::{QuietList, Select};
-use shanty_api::{Auth, Error, ServerUrl, Subsonic, Zeroizing, events::read_events, native::Native};
+use shanty_api::{Auth, Error, ServerUrl, Subsonic, Zeroizing, events::read_events, models::Song, native::Native};
 use shanty_core::{
     audio::State as Audio,
     config::{AuthKind, Server, Settings},
@@ -93,6 +93,8 @@ pub struct State {
     /// Whether a playlist or jukebox edit is still being saved. The rows' places are out of date
     /// until it is.
     pub editing_list: bool,
+    /// The songs last copied, to paste into the queue or a playlist.
+    pub copied: Vec<Song>,
     /// Counts view loads, so a slow answer for an old view is dropped.
     generation: u64,
     last_save: Instant,
@@ -288,6 +290,7 @@ impl App {
                 offset: 0,
                 loading_more: false,
                 editing_list: false,
+                copied: Vec::new(),
                 generation: 0,
                 last_save: Instant::now(),
                 path_start: None,
@@ -462,6 +465,8 @@ impl App {
             state.admin = false;
             state.username.clear();
             state.path_start = None;
+            // Another server wouldn't know these songs.
+            state.copied.clear();
         }
         self.reset_sections();
         let Some(server) = server else {
@@ -926,6 +931,14 @@ impl App {
     /// Every row, in order.
     pub fn items(&self) -> Vec<(String, Item)> {
         self.state.borrow().items.clone()
+    }
+
+    /// Selects a row by key once the view has been fetched again.
+    pub fn select_on_load(&self, key: &str) {
+        let state = &mut *self.state.borrow_mut();
+        if let Some(page) = state.stacks.get_mut(state.section).and_then(|s| s.last_mut()) {
+            page.selected = Some(key.to_owned());
+        }
     }
 
     /// Selects a row by key, for after it has been moved.
