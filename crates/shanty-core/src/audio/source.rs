@@ -238,7 +238,8 @@ fn decode(
                 let (measured, complete) = measure(shared, &mut decoder);
                 // Back to the start even if part of the song was bad, so the rest still plays.
                 if !shared.cancelled.load(Ordering::Acquire) {
-                    decoder.seek(0)?;
+                    // Opened afresh: an MP4 file read to its end can't be moved back to the start.
+                    decoder = Decoder::open(control.reread(), &control, &media.content_type)?;
                 }
                 if let Some(measured) = measured {
                     even_out(shared, measured, level);
@@ -267,6 +268,10 @@ fn decode(
         let request = lock(&shared.seek_to).take();
         if let Some(to) = request {
             generation = wanted;
+            // As above: after the end, start afresh before moving back.
+            if ended && shared.seekable.load(Ordering::Acquire) {
+                decoder = Decoder::open(control.reread(), &control, &media.content_type)?;
+            }
             ended = false;
             meter = None;
             if shared.seekable.load(Ordering::Acquire) {
@@ -614,6 +619,31 @@ pub(super) mod tests {
         }
         assert!(handle.started() || handle.failure().is_some(), "nothing happened");
         assert_eq!(handle.measured(), None);
+    }
+
+    /// Two seconds of a quiet tone as AAC in an MP4 file.
+    fn m4a() -> Opener {
+        let file = include_bytes!("../../tests/data/tone.m4a").to_vec();
+        Arc::new(move |_| {
+            Ok(shanty_api::MediaResponse {
+                reader: Box::new(Cursor::new(file.clone())),
+                content_type: "audio/mp4".into(),
+                content_length: Some(file.len() as u64),
+                file_name: None,
+            })
+        })
+    }
+
+    #[test]
+    fn an_mp4_file_plays_once_measured_and_after_going_back() {
+        let level = Some(Level { target_lufs: -14.0, known: None });
+        let (mut source, handle) = new(m4a(), 0, 0, 1.0, false, level);
+        take(&mut source, RATE as usize / 2);
+        // The decoder is well ahead, so by now it has read to the end.
+        thread::sleep(Duration::from_millis(200));
+        handle.seek(0);
+        take(&mut source, RATE as usize);
+        assert_eq!(handle.failure(), None);
     }
 
     #[test]
