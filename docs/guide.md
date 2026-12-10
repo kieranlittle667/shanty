@@ -248,7 +248,7 @@ Administrators on Navidrome get an **Administration** section for users, players
 
 Media keys and the system's now-playing panel (Control Centre on a Mac) show what is playing and control it.
 
-With Airfoil on a Mac, start Shanty once, then restart Airfoil and choose Shanty as the source. Airfoil gets the title, artist and album, and Airfoil Satellite on another device can play, pause and skip. The first time, macOS may ask whether to let Airfoil control or read from other things: allow it.
+With Airfoil on a Mac, start Shanty once, then restart Airfoil and choose Shanty as the source. Airfoil gets the title, artist, album and cover, and Airfoil Satellite on another device can play, pause and skip. The first time, macOS may ask whether to let Airfoil control or read from other things: allow it.
 
 You can also control a running copy from a terminal or over SSH:
 

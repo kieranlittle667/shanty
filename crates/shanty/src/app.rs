@@ -1225,11 +1225,11 @@ impl App {
     fn sync_media_position(&self) {
         let media = self.state.borrow_mut().media.take();
         let Some(mut media) = media else { return };
-        let (playing, status, position) = {
+        let (api, playing, status, position) = {
             let state = self.state.borrow();
-            (state.player.playing().cloned(), state.player.state(), state.player.position_ms())
+            (state.api.clone(), state.player.playing().cloned(), state.player.state(), state.player.position_ms())
         };
-        media.update(playing.as_ref(), status, position);
+        media.update(api.as_ref(), playing.as_ref(), status, position);
         self.state.borrow_mut().media = Some(media);
     }
 
@@ -1345,7 +1345,8 @@ impl App {
             self.play.set_label(label);
         }
         if let Some(mut media) = media {
-            media.update(playing.0.as_ref(), playing.1, playing.2);
+            let api = self.state.borrow().api.clone();
+            media.update(api.as_ref(), playing.0.as_ref(), playing.1, playing.2);
             self.state.borrow_mut().media = Some(media);
         }
     }
