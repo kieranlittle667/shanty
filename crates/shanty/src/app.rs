@@ -22,8 +22,7 @@ use key_chord::KeyChord;
 use quiet_list::QuietList;
 use quiet_list::Select;
 use shanty_api::{
-    Auth, Error, ServerUrl, Subsonic, Zeroizing, events::read_events, models::Song, native::Native,
-    subsonic::MAX_IDS,
+    Auth, Error, ServerUrl, Subsonic, Zeroizing, events::read_events, models::Song, native::Native, subsonic::MAX_IDS,
 };
 use shanty_core::{
     audio::State as Audio,
