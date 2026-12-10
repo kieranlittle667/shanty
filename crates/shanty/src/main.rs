@@ -10,6 +10,8 @@ mod commands;
 mod dialogs;
 mod help;
 mod items;
+#[cfg(target_os = "macos")]
+mod mac_list;
 mod media;
 mod playback;
 mod prefs;

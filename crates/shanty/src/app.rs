@@ -18,7 +18,9 @@ use std::{
 };
 
 use key_chord::KeyChord;
-use quiet_list::{QuietList, Select};
+#[cfg(not(target_os = "macos"))]
+use quiet_list::QuietList;
+use quiet_list::Select;
 use shanty_api::{Auth, Error, ServerUrl, Subsonic, Zeroizing, events::read_events, models::Song, native::Native};
 use shanty_core::{
     audio::State as Audio,
@@ -42,6 +44,12 @@ use crate::{
 
 /// What the main modifier key is called, for spoken hints.
 pub const COMMAND: &str = if cfg!(target_os = "macos") { "Command" } else { "Control" };
+
+/// The list of whatever is open.
+#[cfg(not(target_os = "macos"))]
+type MainList = QuietList<String>;
+#[cfg(target_os = "macos")]
+type MainList = crate::mac_list::MacList;
 
 const TICK_MS: i32 = 250;
 
@@ -111,7 +119,7 @@ pub struct App {
     pub frame: Frame,
     sections: ListBox,
     heading: StaticText,
-    list: QuietList<String>,
+    list: MainList,
     now: ListBox,
     live: StaticText,
     play: Button,
@@ -219,7 +227,7 @@ impl App {
         let section_list = ListBox::builder(&panel).with_size(panel.from_dip(Size::new(170, -1))).build();
         section_list.set_name("Sections");
         let heading = StaticText::builder(&panel).with_label("Queue").build();
-        let list = QuietList::<String>::new(&panel, "Queue");
+        let list = MainList::new(&panel, "Queue");
         let now_label = StaticText::builder(&panel).with_label("Now playing").build();
         let now = ListBox::builder(&panel).with_size(panel.from_dip(Size::new(-1, 84))).build();
         now.set_name("Now playing");
@@ -377,6 +385,12 @@ impl App {
             });
         });
         self.list.on_activate(|| with_app(|app| app.run(Action::Open)));
+        #[cfg(target_os = "macos")]
+        self.list.on_return(|command, option, shift| {
+            with_app(|app| {
+                app.list_key(WXK_RETURN, command, option, shift);
+            });
+        });
         self.list.on_context_menu(|| with_app(|app| app.context_menu()));
         previous.on_click(|_| with_app(|app| app.run(Action::Previous)));
         self.play.on_click(|_| with_app(|app| app.run(Action::PlayPause)));
