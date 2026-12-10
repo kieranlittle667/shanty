@@ -31,7 +31,7 @@ use wxdragon::prelude::*;
 
 use crate::{
     actions::{Action, Menu as MenuName, menu_may_claim},
-    commands,
+    commands, dialogs,
     items::Item,
     media::Media,
     playback::{Notice, Player, Playing},
@@ -44,6 +44,12 @@ use crate::{
 pub const COMMAND: &str = if cfg!(target_os = "macos") { "Command" } else { "Control" };
 
 const TICK_MS: i32 = 250;
+
+/// Whether a key press goes back: Backspace, or on a Mac Command+Left Bracket as Finder and
+/// browsers there have it.
+fn is_back_key(code: i32, control: bool, alt: bool, shift: bool) -> bool {
+    !alt && !shift && ((code == WXK_BACK && !control) || (cfg!(target_os = "macos") && control && code == '[' as i32))
+}
 /// The queue is saved to the server no more often than this.
 const SAVE_EVERY: Duration = Duration::from_secs(15);
 
@@ -216,6 +222,7 @@ impl App {
         let now = ListBox::builder(&panel).with_size(panel.from_dip(Size::new(-1, 84))).build();
         now.set_name("Now playing");
         now.append("Nothing playing");
+        dialogs::home_and_end(now);
         let previous = Button::builder(&panel).with_label("Previous song").build();
         let play = Button::builder(&panel).with_label("Play").build();
         let next = Button::builder(&panel).with_label("Next song").build();
@@ -329,8 +336,18 @@ impl App {
             let code = key.get_key_code().unwrap_or(0);
             let plain = !key.control_down() && !key.alt_down() && !key.shift_down();
             let mut handled = false;
+            if plain {
+                with_app(|app| {
+                    if let Some(row) = dialogs::move_to_end(&app.sections, code) {
+                        app.show_section(row as usize);
+                    }
+                });
+            }
             if plain && (code == WXK_RETURN || code == WXK_NUMPAD_ENTER) {
-                with_app(|app| app.list.set_focus());
+                with_app(|app| app.open_section());
+                handled = true;
+            } else if is_back_key(code, key.control_down(), key.alt_down(), key.shift_down()) {
+                with_app(|app| app.back());
                 handled = true;
             } else if plain && code == WXK_SPACE {
                 with_app(|app| app.run(Action::PlayPause));
@@ -605,6 +622,26 @@ impl App {
             self.sections.set_selection(index as u32, true);
             self.show_section(index);
             self.list.set_focus();
+        }
+    }
+
+    /// Goes into the section picked in the sections list, starting at its top however far in it
+    /// had been left.
+    fn open_section(self: &Rc<Self>) {
+        let left_inside = {
+            let mut state = self.state.borrow_mut();
+            let section = state.section;
+            match state.stacks.get_mut(section) {
+                Some(stack) if stack.len() > 1 => {
+                    stack.truncate(1);
+                    true
+                }
+                _ => false,
+            }
+        };
+        self.list.set_focus();
+        if left_inside {
+            self.load(true);
         }
     }
 
@@ -904,7 +941,7 @@ impl App {
             self.run(Action::Delete);
             return true;
         }
-        if code == WXK_BACK && !control && !alt && !shift {
+        if is_back_key(code, control, alt, shift) {
             self.back();
             return true;
         }
