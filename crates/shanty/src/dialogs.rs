@@ -151,6 +151,33 @@ pub fn ask_text(parent: &dyn WxWidget, title: &str, label: &'static str, value: 
     form(parent, title, vec![text(label, value)]).map(|a| a.trimmed(0)).filter(|t| !t.is_empty())
 }
 
+/// Home and End only scroll a list box on a Mac, so this moves the selection too. Returns the row
+/// it moved to. Let the key through afterwards, so that the list scrolls there.
+pub fn move_to_end(list: &ListBox, code: i32) -> Option<u32> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let last = list.get_count().checked_sub(1)?;
+    let row = match code {
+        WXK_HOME => 0,
+        WXK_END => last,
+        _ => return None,
+    };
+    list.set_selection(row, true);
+    Some(row)
+}
+
+/// [`move_to_end`] for a list box with nothing else to do about its keys.
+pub fn home_and_end(list: ListBox) {
+    list.bind_internal(EventType::KEY_DOWN, move |event| {
+        let data = WindowEventData::new(event);
+        if let WindowEventData::Keyboard(key) = &data {
+            move_to_end(&list, key.get_key_code().unwrap_or(0));
+        }
+        data.skip(true);
+    });
+}
+
 /// Picks one of a list. `None` if cancelled.
 pub fn choose(parent: &dyn WxWidget, title: &str, label: &str, options: &[String], selected: usize) -> Option<usize> {
     if options.is_empty() {
@@ -164,6 +191,7 @@ pub fn choose(parent: &dyn WxWidget, title: &str, label: &str, options: &[String
         list.append(option);
     }
     list.set_selection(selected.min(options.len() - 1) as u32, true);
+    home_and_end(list);
     let (ok, cancel) = build_ok_cancel_buttons(&dialog, "OK");
     ok.set_default();
     let content = BoxSizer::builder(Orientation::Vertical).build();

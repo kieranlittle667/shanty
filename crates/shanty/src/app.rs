@@ -31,7 +31,7 @@ use wxdragon::prelude::*;
 
 use crate::{
     actions::{Action, Menu as MenuName, menu_may_claim},
-    commands,
+    commands, dialogs,
     items::Item,
     media::Media,
     playback::{Notice, Player, Playing},
@@ -222,6 +222,7 @@ impl App {
         let now = ListBox::builder(&panel).with_size(panel.from_dip(Size::new(-1, 84))).build();
         now.set_name("Now playing");
         now.append("Nothing playing");
+        dialogs::home_and_end(now);
         let previous = Button::builder(&panel).with_label("Previous song").build();
         let play = Button::builder(&panel).with_label("Play").build();
         let next = Button::builder(&panel).with_label("Next song").build();
@@ -335,6 +336,13 @@ impl App {
             let code = key.get_key_code().unwrap_or(0);
             let plain = !key.control_down() && !key.alt_down() && !key.shift_down();
             let mut handled = false;
+            if plain {
+                with_app(|app| {
+                    if let Some(row) = dialogs::move_to_end(&app.sections, code) {
+                        app.show_section(row as usize);
+                    }
+                });
+            }
             if plain && (code == WXK_RETURN || code == WXK_NUMPAD_ENTER) {
                 with_app(|app| app.open_section());
                 handled = true;
