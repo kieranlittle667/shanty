@@ -193,6 +193,12 @@ fn save(dir: &Path, api: &Subsonic, id: &str) -> io::Result<()> {
     converted.status.success().then_some(()).ok_or_else(|| io::Error::other("couldn't convert the cover"))
 }
 
+/// Text on one line. The titles script reads the note a line at a time, so a title holding a line
+/// break would push the length out of place and lose the whole note.
+fn one_line(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') { ' ' } else { c }).collect()
+}
+
 /// Notes what is playing, for the titles script: the title, artist, album and length in seconds.
 /// Nothing playing removes the note.
 pub fn note(dir: &Path, [title, artist, album]: &[String; 3], seconds: u64) {
@@ -203,9 +209,26 @@ pub fn note(dir: &Path, [title, artist, album]: &[String; 3], seconds: u64) {
             result => result,
         }
     } else {
+        let (title, artist, album) = (one_line(title), one_line(artist), one_line(album));
         fs::write(file, format!("{title}\n{artist}\n{album}\n{seconds}\n"))
     };
     if let Err(error) = written {
         tracing::debug!(%error, "couldn't note what is playing");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_part_of_the_note_keeps_to_its_line() {
+        let dir = env::temp_dir().join(format!("shanty-airfoil-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let playing = ["Two\nLines".to_owned(), "A\r\nB".to_owned(), "C\u{2028}D".to_owned()];
+        note(&dir, &playing, 200);
+        let written = fs::read_to_string(dir.join(NOW_PLAYING)).unwrap();
+        assert_eq!(written, "Two Lines\nA  B\nC D\n200\n");
+        fs::remove_dir_all(dir).unwrap();
     }
 }
