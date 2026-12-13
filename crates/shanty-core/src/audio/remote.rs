@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use shanty_upnp::{Body, Metadata, Open, Relay, Renderer, TransportState, mime_for};
+use shanty_upnp::{Body, Metadata, Open, Relay, Renderer, TransportState, mime_for, stream_type};
 
 use super::{Event, Playback, State, Status, Track};
 
@@ -205,6 +205,21 @@ struct Worker {
     no_next: bool,
 }
 
+/// What a converted stream is, and what a station is taken to send if it doesn't say.
+const MP3: (&str, &str) = ("audio/mpeg", "mp3");
+
+/// The type of a radio station's stream. A station only says once asked, so it is asked once before
+/// the player is, and that answer is closed unread. Players refuse AAC or Ogg announced as MP3.
+fn live_type(track: &Track) -> (&'static str, &'static str) {
+    match (track.open)(0) {
+        Ok(media) => stream_type(&media.content_type).unwrap_or(MP3),
+        Err(error) => {
+            tracing::debug!(%error, "couldn't ask the station what it sends");
+            MP3
+        }
+    }
+}
+
 fn open_for(track: &Track, offset_s: u64) -> Open {
     let open = Arc::clone(&track.open);
     Arc::new(move || {
@@ -251,14 +266,16 @@ impl Worker {
     fn item(&self, track: Track, start_ms: u64) -> Result<(Item, String), String> {
         let by_server = track.server_seek && start_ms > 0;
         let offset_ms = if by_server { start_ms / 1000 * 1000 } else { 0 };
-        let content_type = if track.server_seek || track.live { "audio/mpeg" } else { mime_for(&track.about.suffix) };
+        let (content_type, extension) = if track.live {
+            live_type(&track)
+        } else if track.server_seek {
+            MP3
+        } else {
+            (mime_for(&track.about.suffix), track.about.suffix.as_str())
+        };
         let url = self
             .relay
-            .publish(
-                content_type,
-                if track.server_seek || track.live { "mp3" } else { &track.about.suffix },
-                open_for(&track, offset_ms / 1000),
-            )
+            .publish(content_type, extension, open_for(&track, offset_ms / 1000))
             .map_err(|e| e.to_string())?;
         let meta = Metadata {
             title: track.about.title.clone(),
@@ -623,6 +640,23 @@ mod tests {
         engine.load(track(2));
         engine.shutdown();
         assert_eq!(fake.calls().last().map(String::as_str), Some("Stop"));
+    }
+
+    #[test]
+    fn a_station_is_announced_as_what_it_sends() {
+        let (engine, fake) = engine(Config { supports_next: true, play_ms: 30_000 });
+        let wav = tone(1);
+        let open: crate::audio::Opener = Arc::new(move |offset| {
+            let mut media = wav(offset)?;
+            media.content_type = "audio/aacp".into();
+            media.content_length = None;
+            Ok(media)
+        });
+        engine.load(Track { live: true, duration_ms: None, open, ..track(1) });
+        collect(&engine, |seen, _| seen.contains(&Event::Started(1)));
+        engine.shutdown();
+        let fetched = fake.fetched();
+        assert!(fetched.iter().all(|(address, _)| address.ends_with(".aac")), "{fetched:?}");
     }
 
     #[test]

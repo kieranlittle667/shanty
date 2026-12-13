@@ -17,6 +17,21 @@ pub fn mime_for(suffix: &str) -> &'static str {
     }
 }
 
+/// The type and usual file ending of a stream, from the `Content-Type` it was sent with, for the
+/// types players know. Internet radio can be MP3, AAC or Ogg, and only says which when asked.
+pub fn stream_type(content_type: &str) -> Option<(&'static str, &'static str)> {
+    let kind = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    Some(match kind.as_str() {
+        "audio/mpeg" | "audio/mp3" | "audio/mpeg3" | "audio/x-mpeg" => ("audio/mpeg", "mp3"),
+        "audio/aac" | "audio/x-aac" => ("audio/aac", "aac"),
+        "audio/aacp" => ("audio/aacp", "aac"),
+        "audio/ogg" | "application/ogg" | "audio/x-ogg" | "audio/opus" => ("audio/ogg", "ogg"),
+        "audio/flac" | "audio/x-flac" => ("audio/flac", "flac"),
+        "audio/mp4" | "audio/x-m4a" => ("audio/mp4", "m4a"),
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Metadata {
     pub title: String,
@@ -74,5 +89,15 @@ mod tests {
         assert_eq!(title.text, "Rock & <Roll>");
         assert!(didl.contains("duration=\"0:03:21\""));
         assert!(!didl.contains("<upnp:album>"));
+    }
+
+    #[test]
+    fn a_stream_is_described_by_what_it_was_sent_as() {
+        assert_eq!(stream_type("audio/aacp"), Some(("audio/aacp", "aac")));
+        assert_eq!(stream_type("Audio/AAC; charset=x"), Some(("audio/aac", "aac")));
+        assert_eq!(stream_type("application/ogg"), Some(("audio/ogg", "ogg")));
+        assert_eq!(stream_type("audio/mpeg"), Some(("audio/mpeg", "mp3")));
+        assert_eq!(stream_type("text/html"), None);
+        assert_eq!(stream_type(""), None);
     }
 }
