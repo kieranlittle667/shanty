@@ -273,8 +273,10 @@ impl Worker {
         } else {
             (mime_for(&track.about.suffix), track.about.suffix.as_str())
         };
-        let url =
-            self.relay.publish(content_type, extension, open_for(&track, offset_ms / 1000)).map_err(|e| e.to_string())?;
+        let url = self
+            .relay
+            .publish(content_type, extension, open_for(&track, offset_ms / 1000))
+            .map_err(|e| e.to_string())?;
         let meta = Metadata {
             title: track.about.title.clone(),
             artist: track.about.artist.clone(),
