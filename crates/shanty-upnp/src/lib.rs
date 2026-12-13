@@ -16,7 +16,7 @@ mod renderer;
 mod ssdp;
 mod xml;
 
-pub use didl::{Metadata, mime_for};
+pub use didl::{Metadata, mime_for, stream_type};
 pub use error::{Error, Result};
 pub use relay::{Body, Open, Relay};
 pub use renderer::{Position, Renderer, TransportState, format_time, parse_time};
