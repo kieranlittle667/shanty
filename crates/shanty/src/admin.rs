@@ -202,7 +202,7 @@ const ROLES: [(&str, &str); 6] = [
     ("May &share", "shareRole"),
     ("May use the &jukebox", "jukeboxRole"),
     ("May manage &podcasts", "podcastRole"),
-    ("&Scrobbling", "scrobblingEnabled"),
+    ("S&crobbling", "scrobblingEnabled"),
 ];
 
 fn role_params(answers: &dialogs::Answers, first: usize) -> Params {

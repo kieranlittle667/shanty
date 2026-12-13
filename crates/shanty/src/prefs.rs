@@ -48,7 +48,7 @@ pub fn settings(app: &Rc<App>) {
             },
         ),
         choice(
-            "Make all songs the same &volume",
+            "&Make all songs the same volume",
             &["Off", "Quiet", "Medium", "Loud"],
             match current.normalise {
                 Normalise::Off => 0,
@@ -77,7 +77,7 @@ pub fn settings(app: &Rc<App>) {
         check("&Announce each new song", current.announce_tracks),
         check("Speak synced &lyrics as they are sung", current.speak_lyrics),
         check("Ask before &deleting", current.confirm_delete),
-        text("Se&ek step in seconds", current.seek_step_seconds.to_string()),
+        text("See&k step in seconds", current.seek_step_seconds.to_string()),
         text("&Volume step in percent", current.volume_step.to_string()),
         text("Download &folder (empty for Shanty in your Downloads folder)", current.download_folder.clone()),
         choice("Lo&g detail", &["Off", "Errors", "Warnings", "Information", "Debugging"], position(&current.log_level)),

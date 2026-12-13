@@ -103,7 +103,7 @@ fn edit(app: &Rc<App>, existing: Option<Server>) {
                 text("&User name (not needed with an API key)", server.username.clone()),
                 secret(secret_label),
                 check(
-                    "Allow an &unencrypted connection (others on the network could read your music and sign-in)",
+                    "Allow an unen&crypted connection (others on the network could read your music and sign-in)",
                     server.allow_insecure,
                 ),
             ],
@@ -178,8 +178,8 @@ fn first_admin(app: &Rc<App>) {
             text("&Address", ""),
             text("&User name for the administrator", "admin"),
             secret("&Password"),
-            secret("Password &again"),
-            check("Allow an &unencrypted connection", false),
+            secret("Password a&gain"),
+            check("Allow an unen&crypted connection", false),
         ],
     ) else {
         return;
