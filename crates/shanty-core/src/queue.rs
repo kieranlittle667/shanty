@@ -194,14 +194,28 @@ impl Queue {
 
     /// Moves a waiting song up or down among those still to play. The current song stays put.
     pub fn move_waiting(&mut self, key: u64, by: isize) -> bool {
-        let (Some(from), current) = (self.index_of(key), self.current_index()) else {
+        let Some(mut at) = self.index_of(key) else {
             return false;
         };
-        let to = from.saturating_add_signed(by).min(self.entries.len() - 1);
-        if current == Some(from) || current == Some(to) {
+        // Work in the displayed order. With repeat all, adjacent rows can be at
+        // opposite ends of the stored queue.
+        let len = self.entries.len();
+        let current = self.current_index();
+        let start = current.unwrap_or(self.passed.min(len));
+        let count = if self.repeat == Repeat::All { len } else { len - start };
+        let from = (at + len - start) % len;
+        let Some(to) = from.checked_add_signed(by) else {
+            return false;
+        };
+        if from == to || from >= count || to >= count || (current.is_some() && (from == 0 || to == 0)) {
             return false;
         }
-        self.move_by(key, by)
+        for _ in 0..from.abs_diff(to) {
+            let next = if by > 0 { (at + 1) % len } else { (at + len - 1) % len };
+            self.entries.swap(at, next);
+            at = next;
+        }
+        true
     }
 
     /// Spreads `songs` through the songs still waiting to play. The one playing, and anything
@@ -588,6 +602,33 @@ mod tests {
         assert!(!q.move_waiting(key(&q, 0), 1));
         assert!(q.move_waiting(key(&q, 2), 1));
         assert_eq!(q.song_ids(), ["a", "b", "d", "c"]);
+    }
+
+    #[test]
+    fn waiting_songs_follow_the_displayed_order_when_the_queue_repeats() {
+        let mut q = Queue { repeat: Repeat::All, ..Queue::default() };
+        q.replace(songs(&["a", "b", "c", "d"]), Some(2));
+        let first = q.entries()[0].key;
+        let last = q.entries()[3].key;
+        assert_eq!(up_next(&q), ["c", "d", "a", "b"]);
+        assert!(q.move_waiting(last, 1));
+        assert_eq!(up_next(&q), ["c", "a", "d", "b"]);
+        assert!(q.move_waiting(last, -1));
+        assert_eq!(up_next(&q), ["c", "d", "a", "b"]);
+        assert!(q.move_waiting(first, -1));
+        assert_eq!(up_next(&q), ["c", "a", "d", "b"]);
+        assert!(!q.move_waiting(first, -1));
+        assert_eq!(q.current_index(), Some(2));
+    }
+
+    #[test]
+    fn a_waiting_song_cannot_move_into_the_played_part_of_the_queue() {
+        let mut q = Queue::default();
+        q.replace(songs(&["a", "b"]), Some(1));
+        q.remove(q.current().unwrap().key);
+        q.add(songs(&["c", "d"]));
+        assert!(!q.move_waiting(q.entries()[1].key, -1));
+        assert_eq!(up_next(&q), ["c", "d"]);
     }
 
     #[test]
