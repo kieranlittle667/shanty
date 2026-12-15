@@ -14,6 +14,8 @@ mod help;
 mod items;
 #[cfg(target_os = "macos")]
 mod mac_list;
+#[cfg(target_os = "macos")]
+mod mac_update;
 mod media;
 mod playback;
 mod prefs;

@@ -306,7 +306,7 @@ The Queue shortcut is Command+Shift+K. Quitting is Command+Q.
 
 ## Updates
 
-**Help, Check for updates** (Shift+F1) looks for a newer version. If there is one, a window shows what's new and asks whether to install it. The download is checked against Shanty's signing key before anything is changed. On Windows and Linux, Shanty then closes, updates and starts again. On a Mac, it opens the disk image: quit Shanty and drag the new version over the old one.
+**Help, Check for updates** (Shift+F1) looks for a newer version. If there is one, a window shows what's new and asks whether to install it. The download is checked against Shanty's signing key before anything is changed. Shanty then closes, updates and starts again. On a Mac, the new version is also checked against the certificate Shanty is signed with before Shanty closes, and once it's open again Shanty tells you which version you now have. Keep Shanty in Applications or your own Applications folder: a copy on a disk image, or one macOS is running from a temporary location, can't update itself.
 
 Copies built without a releases address say that they can't check.
 
