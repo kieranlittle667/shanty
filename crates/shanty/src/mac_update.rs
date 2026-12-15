@@ -1,13 +1,9 @@
 //! Installing an update on a Mac.
 //!
-//! ship-shape finds, downloads and checks the update as it does everywhere else. It only installs
-//! a Mac update itself for an app with an Apple Team ID, though, and Shanty is signed with its own
-//! certificate, so ship-shape would open the disk image and leave the rest to the user.
-//!
-//! So, like Clipman, Phonon and FastSMRW: the new app is copied out of the disk image while Shanty
-//! is still open, checked against the certificate this copy is signed with, and put beside the
-//! installed app. Shanty quits, a short script swaps the two and opens the new one, and the next
-//! start says how it went. Nothing is left behind.
+//! ship-shape selects a newer release and checks the disk image's Minisign signature.
+//! We copy the app beside the installed one, check its version and Developer ID signature,
+//! then quit so a short script can swap the apps and open the new one. This also lets an
+//! installation signed with Shanty's original certificate move to Developer ID.
 
 use std::{
     ffi::OsString,
@@ -36,6 +32,17 @@ use wx_utils::{
 use crate::app::with_app;
 
 const STAGE_PREFIX: &str = ".shanty-update-";
+const BUNDLE_ID: &str = "org.shanty.player";
+
+// Only an installed copy can still use the old certificate.
+const LEGACY_SIGNER: &str = r#"certificate leaf = H"31598E0741D18EB21D9EF1CB13D97F5DBDB14491""#;
+// Apple's Developer ID intermediate and Developer ID Application leaf, pinned to our team
+// so a certificate renewal or a separate release runner doesn't break updates.
+const DEVELOPER_ID: &str = concat!(
+    "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists ",
+    "and certificate leaf[field.1.2.840.113635.100.6.1.13] exists ",
+    r#"and certificate leaf[subject.OU] = "2C88QC6Q3G""#,
+);
 
 /// How long Shanty gets to quit once the update is ready, before it's ended so the update can go in.
 const EXIT_WATCHDOG: Duration = Duration::from_secs(15);
@@ -200,18 +207,17 @@ fn stage(dmg: &Path, tag: &str) -> Result<Staged, String> {
     let version = tag.strip_prefix('v').unwrap_or(tag).to_owned();
     let bundle = installed_bundle()?;
     let parent = bundle.parent().ok_or("Shanty isn't in a folder it can be updated in.")?;
-    let requirement = signing_requirement(&bundle)?;
-    let identifier = plist_value(&bundle, "CFBundleIdentifier")?;
+    check_installed(&bundle)?;
     let staging = unique_dir(parent, STAGE_PREFIX).map_err(|error| {
         format!("Shanty can't write to {}, so it can't update itself there: {error}", parent.display())
     })?;
     let staged = (|| {
         let mount = Mount::attach(dmg)?;
-        let found = find_app(&mount.point, &identifier)?;
+        let found = find_app(&mount.point)?;
         run(Command::new("/usr/bin/ditto").arg(&found).arg(staging.join("new.app")))
             .map_err(|error| format!("The update couldn't be copied from its disk image. {error}"))?;
         drop(mount);
-        check_bundle(&staging.join("new.app"), &identifier, &version, &requirement)
+        check_bundle(&staging.join("new.app"), &version)
     })();
     match staged {
         Ok(()) => Ok(Staged { bundle, staging, version }),
@@ -290,50 +296,41 @@ fn installed_bundle() -> Result<PathBuf, String> {
     Ok(bundle)
 }
 
-/// The installed app's designated requirement, which names the certificate it's signed with.
-/// There's no Apple Team ID to go by, so an update has to match this copy's own certificate.
-fn signing_requirement(bundle: &Path) -> Result<String, String> {
-    let output = output(Command::new("/usr/bin/codesign").args(["--display", "--requirements", "-"]).arg(bundle))?;
-    parse_requirement(&output).ok_or_else(|| {
-        "This copy of Shanty isn't signed with a certificate, so it can't update itself. Download the new version \
-         from the release page instead."
-            .into()
+fn verify_signer(bundle: &Path, signer: &str) -> Result<(), String> {
+    run(Command::new("/usr/bin/codesign")
+        .args(["--verify", "--deep", "--strict", "--all-architectures", "--test-requirement"])
+        .arg(format!(r#"=identifier "{BUNDLE_ID}" and ({signer})"#))
+        .arg(bundle))
+}
+
+fn check_installed(bundle: &Path) -> Result<(), String> {
+    if plist_value(bundle, "CFBundleIdentifier")? != BUNDLE_ID {
+        return Err("This app isn't Shanty, so it can't update itself.".into());
+    }
+    verify_signer(bundle, &format!("({DEVELOPER_ID}) or ({LEGACY_SIGNER})")).map_err(|_| {
+        "Shanty couldn't verify this copy's signature. Download the new version from the release page instead.".into()
     })
 }
 
-fn parse_requirement(output: &str) -> Option<String> {
-    output
-        .lines()
-        .find_map(|line| line.strip_prefix("designated => "))
-        .filter(|requirement| requirement.contains("certificate"))
-        .map(|requirement| requirement.trim().to_owned())
-}
-
-fn check_bundle(bundle: &Path, identifier: &str, version: &str, requirement: &str) -> Result<(), String> {
-    if plist_value(bundle, "CFBundleIdentifier")? != identifier {
+fn check_bundle(bundle: &Path, version: &str) -> Result<(), String> {
+    if plist_value(bundle, "CFBundleIdentifier")? != BUNDLE_ID {
         return Err("The update contains a different app, so it wasn't installed.".into());
     }
     if plist_value(bundle, "CFBundleShortVersionString")? != version {
         return Err("The update's version doesn't match its release, so it wasn't installed.".into());
     }
-    run(Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(bundle))
-        .map_err(|error| format!("The update's signature is broken, so it wasn't installed. {error}"))?;
-    run(Command::new("/usr/bin/codesign")
-        .args(["--verify", "--deep", "--strict", "--test-requirement"])
-        .arg(format!("={requirement}"))
-        .arg(bundle))
-    .map_err(|_| {
-        "The update isn't signed with the same certificate as this copy of Shanty, so it wasn't installed.".into()
+    verify_signer(bundle, DEVELOPER_ID).map_err(|error| {
+        format!("Shanty couldn't verify the update's Developer ID signature, so it wasn't installed. {error}")
     })
 }
 
-fn find_app(root: &Path, identifier: &str) -> Result<PathBuf, String> {
+fn find_app(root: &Path) -> Result<PathBuf, String> {
     let mut found = Vec::new();
     for entry in fs::read_dir(root).map_err(|error| error.to_string())?.flatten() {
         let path = entry.path();
         if entry.file_type().is_ok_and(|kind| kind.is_dir())
             && path.extension().is_some_and(|ext| ext == "app")
-            && plist_value(&path, "CFBundleIdentifier").is_ok_and(|id| id == identifier)
+            && plist_value(&path, "CFBundleIdentifier").is_ok_and(|id| id == BUNDLE_ID)
         {
             found.push(path);
         }
@@ -477,6 +474,8 @@ mod tests {
             path.join("Contents/Info.plist"),
             format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>\
+                 <key>CFBundleExecutable</key><string>Shanty</string>\
+                 <key>CFBundlePackageType</key><string>APPL</string>\
                  <key>CFBundleIdentifier</key><string>{identifier}</string>\
                  <key>CFBundleShortVersionString</key><string>{version}</string></dict></plist>"
             ),
@@ -510,36 +509,63 @@ mod tests {
         pid
     }
 
-    /// A published disk image against an installed copy, without installing anything:
-    /// `SHANTY_TEST_DMG=… SHANTY_TEST_APP=/Applications/Shanty.app SHANTY_TEST_VERSION=0.6.0
-    /// cargo test -p shanty mac_update -- --ignored`
+    /// Give SHANTY_TEST_APP a legacy Shanty bundle, SHANTY_TEST_DMG a Developer ID image
+    /// and SHANTY_TEST_VERSION its version number. Only a temporary copy is modified.
     #[test]
-    #[ignore = "needs a signed release and an installed copy"]
+    #[ignore = "needs a Developer ID release and an old signed copy"]
     fn a_release_image_is_accepted_for_the_installed_copy() {
         let var = |name| std::env::var_os(name).map(PathBuf::from).unwrap();
         let (dmg, installed) = (var("SHANTY_TEST_DMG"), var("SHANTY_TEST_APP"));
         let version = std::env::var("SHANTY_TEST_VERSION").unwrap();
-        let requirement = signing_requirement(&installed).unwrap();
-        let identifier = plist_value(&installed, "CFBundleIdentifier").unwrap();
+        verify_signer(&installed, LEGACY_SIGNER).unwrap();
+        check_installed(&installed).unwrap();
+        assert!(check_bundle(&installed, &version_of(&installed)).is_err());
+
         let root = TempDir::new().unwrap();
+        let candidate = root.0.join("new.app");
         let mount = Mount::attach(&dmg).unwrap();
-        let found = find_app(&mount.point, &identifier).unwrap();
-        run(Command::new("/usr/bin/ditto").arg(&found).arg(root.0.join("new.app"))).unwrap();
+        let found = find_app(&mount.point).unwrap();
+        run(Command::new("/usr/bin/ditto").arg(&found).arg(&candidate)).unwrap();
         drop(mount);
-        check_bundle(&root.0.join("new.app"), &identifier, &version, &requirement).unwrap();
-        let other = check_bundle(&root.0.join("new.app"), &identifier, &version, "certificate leaf = H\"00\"");
-        assert!(other.unwrap_err().contains("same certificate"));
+        check_bundle(&candidate, &version).unwrap();
+        check_installed(&candidate).unwrap();
+        assert!(verify_signer(&candidate, &DEVELOPER_ID.replace("2C88QC6Q3G", "ZZZZZZZZZZ")).is_err());
+        assert!(verify_signer(&candidate, &DEVELOPER_ID.replace("6.1.13", "6.1.14")).is_err());
+
+        let guide = candidate.join("Contents/Resources/guide.html");
+        assert!(fs::symlink_metadata(&guide).unwrap().is_file());
+        fs::write(guide, "changed").unwrap();
+        assert!(check_bundle(&candidate, &version).is_err());
+        assert!(check_installed(&candidate).is_err());
     }
 
     #[test]
-    fn only_a_certificate_signature_can_update_itself() {
-        let signed = "Executable=/Applications/Shanty.app/Contents/MacOS/Shanty\ndesignated => identifier \
-                      \"org.shanty.player\" and certificate leaf = H\"3159\"\n";
-        assert_eq!(
-            parse_requirement(signed).as_deref(),
-            Some("identifier \"org.shanty.player\" and certificate leaf = H\"3159\"")
-        );
-        assert_eq!(parse_requirement("designated => cdhash H\"0123\"\n"), None);
+    fn an_ad_hoc_signature_is_refused_even_with_the_right_identifier() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = TempDir::new().unwrap();
+        let app = root.0.join("Shanty.app");
+        bundle(&app, BUNDLE_ID, "9.9.9");
+        let executable = app.join("Contents/MacOS/Shanty");
+        fs::write(&executable, fs::read("/usr/bin/true").unwrap()).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        run(Command::new("/usr/bin/codesign").args(["--force", "--sign", "-", "--identifier", BUNDLE_ID]).arg(&app))
+            .unwrap();
+        run(Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(&app)).unwrap();
+        assert!(check_installed(&app).is_err());
+        assert!(check_bundle(&app, "9.9.9").is_err());
+    }
+
+    #[test]
+    fn the_image_must_contain_exactly_one_shanty_app() {
+        let root = TempDir::new().unwrap();
+        bundle(&root.0.join("Other.app"), "org.example.other", "1.0.0");
+        assert!(find_app(&root.0).is_err());
+        let app = root.0.join("Shanty.app");
+        bundle(&app, BUNDLE_ID, "1.0.0");
+        assert_eq!(find_app(&root.0).unwrap(), app);
+        bundle(&root.0.join("Shanty2.app"), BUNDLE_ID, "1.0.1");
+        assert!(find_app(&root.0).is_err());
     }
 
     #[test]
@@ -587,10 +613,10 @@ mod tests {
         let root = TempDir::new().unwrap();
         let app = root.0.join("Shanty.app");
         bundle(&app, "org.example.other", "9.9.9");
-        let error = check_bundle(&app, "org.shanty.player", "9.9.9", "certificate leaf = H\"00\"").unwrap_err();
+        let error = check_bundle(&app, "9.9.9").unwrap_err();
         assert!(error.contains("different app"), "{error}");
         bundle(&app, "org.shanty.player", "9.9.8");
-        let error = check_bundle(&app, "org.shanty.player", "9.9.9", "certificate leaf = H\"00\"").unwrap_err();
+        let error = check_bundle(&app, "9.9.9").unwrap_err();
         assert!(error.contains("version"), "{error}");
     }
 
@@ -599,7 +625,7 @@ mod tests {
         let root = TempDir::new().unwrap();
         let app = root.0.join("Shanty.app");
         bundle(&app, "org.shanty.player", "9.9.9");
-        let error = check_bundle(&app, "org.shanty.player", "9.9.9", "certificate leaf = H\"00\"").unwrap_err();
+        let error = check_bundle(&app, "9.9.9").unwrap_err();
         assert!(error.contains("signature"), "{error}");
     }
 }

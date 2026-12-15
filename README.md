@@ -37,7 +37,7 @@ These show Shanty on Windows with a made-up music library.
 - [User guide](docs/guide.md) (also available by pressing F1 in Shanty)
 - [Report a bug or request a feature](https://github.com/kieranlittle667/shanty/issues)
 
-If no release is available, you can [build Shanty from source](docs/building.md).
+On Apple silicon, download `shanty-macos-arm64.dmg`. Open the disk image and copy Shanty to Applications.
 
 ## Development
 

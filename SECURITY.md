@@ -32,7 +32,9 @@ Please report security problems privately: use **Report a vulnerability** on the
 
 Release builds made with `cargo xtask release` use the dependency versions in `Cargo.lock` and remove the builder's folder names. On Windows they are built with Control Flow Guard and load system libraries only from the system folder.
 
-Published builds should not be assumed to carry a publicly trusted code-signing certificate. The Mac app can be signed with a self-signed certificate, which keeps its identity the same between versions but doesn't satisfy Gatekeeper. It isn't notarised. The Windows files are not code signed.
+From 0.7.2, the Mac app and disk image use Developer ID signatures. The disk image carries Apple's notarisation ticket. Earlier releases used a local certificate. The Windows files aren't code signed.
+
+When you update from an earlier Mac release, open the verified disk image and copy Shanty to Applications. macOS may ask you to allow access to your existing Keychain items again. Shanty checks the Apple team, Developer ID certificate type, bundle identifier and version before installing subsequent Mac updates.
 
 ## Updates
 

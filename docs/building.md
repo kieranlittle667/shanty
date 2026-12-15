@@ -76,6 +76,6 @@ cargo xtask release
 
 Packages are produced in `target/release`: a Windows ZIP, macOS app bundle and DMG, or Linux tar.gz. On Windows, add `--installer` to build an Inno Setup installer as well. The packaging tool downloads Inno Setup if needed.
 
-macOS builds are ad-hoc signed unless `MACOS_SIGN_IDENTITY` is set. Distributed builds are not notarised; see [releasing](releasing.md) for signing details.
+Local macOS builds use an ad hoc signature unless you set `MACOS_SIGN_IDENTITY`. See [Releasing](releasing.md) for signing and notarisation.
 
 [Back to README](../README.md)

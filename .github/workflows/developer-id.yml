@@ -1,0 +1,199 @@
+name: Mac Developer ID candidate
+
+# Review the signed download before approving its exact submission to Apple.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: brew install ninja
+      - run: cargo test --locked -p shanty update::tests
+      - run: cargo xtask release
+      - name: Preserve the bundle structure
+        run: ditto -c -k --keepParent target/release/Shanty.app candidate.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-arm64
+          path: candidate.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    environment: macos-signing
+    outputs:
+      arm64: ${{ steps.review.outputs.arm64 }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-arm64
+          path: ${{ runner.temp }}/input
+      - name: Unpack the app without running it
+        run: |
+          mkdir "$RUNNER_TEMP/bundle" "$RUNNER_TEMP/signed"
+          /usr/bin/ditto -x -k "$RUNNER_TEMP/input/candidate.zip" "$RUNNER_TEMP/bundle"
+      - name: Sign with a temporary keychain
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          MACOS_SIGN_IDENTITY: ${{ vars.DEVELOPER_ID_SHA1 }}
+          P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          umask 077
+          : "${P12_BASE64:?Set the macos-signing certificate secret}"
+          : "${P12_PASSWORD:?Set the macos-signing certificate password}"
+          [[ $APPLE_TEAM_ID == 2C88QC6Q3G && $MACOS_SIGN_IDENTITY =~ ^[A-F0-9]{40}$ ]]
+          work=$(mktemp -d "$RUNNER_TEMP/keychain.XXXXXXXX")
+          keychain="$work/signing.keychain-db"
+          cleanup() {
+            rm -f "$work/signing.p12"
+            if [[ -f $keychain ]]; then security delete-keychain "$keychain"; fi
+          }
+          trap cleanup EXIT
+          password=$(openssl rand -hex 32)
+          printf '::add-mask::%s\n' "$password"
+          printf '%s' "$P12_BASE64" | base64 -D > "$work/signing.p12"
+          unset P12_BASE64
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 1200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$work/signing.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          unset P12_PASSWORD
+          rm "$work/signing.p12"
+          security list-keychains -d user -s "$keychain"
+          # Xcode normally adds this intermediate on first use. A fresh runner
+          # may only have the older Developer ID Certification Authority.
+          g2_sha256=f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a
+          if ! security find-certificate -a -Z -c 'Developer ID Certification Authority' "$keychain" | grep -iF "$g2_sha256" >/dev/null; then
+            contents=$(dirname "$(xcode-select -p)")
+            g2="$contents/SharedFrameworks/DVTFoundation.framework/Versions/A/Resources/DeveloperIDCA-G2.cer"
+            printf '%s  %s\n' "$g2_sha256" "$g2" | shasum -a 256 -c -
+            security add-certificates -k "$keychain" "$g2"
+          fi
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          unset password
+          /bin/bash scripts/sign-macos-release.sh "$RUNNER_TEMP/bundle/Shanty.app" "$RUNNER_TEMP/signed/shanty-macos-arm64.dmg"
+      - name: List the exact file for Apple
+        id: review
+        run: |
+          cd "$RUNNER_TEMP/signed"
+          file="shanty-macos-arm64.dmg"
+          digest=$(shasum -a 256 "$file" | cut -d' ' -f1)
+          echo "arm64=$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Review $file for Apple notarisation"
+            echo "Commit $GITHUB_SHA, team 2C88QC6Q3G"
+            echo
+            echo "SHA-256 `$digest`"
+            echo
+            echo "Download review-before-notarisation-arm64. Approve macos-notarisation only after checking this exact file and destination."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-before-notarisation-arm64
+          path: ${{ runner.temp }}/signed/shanty-macos-arm64.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  notarise:
+    needs: sign
+    if: github.ref == 'refs/heads/main'
+    environment: macos-notarisation
+    runs-on: macos-15
+    timeout-minutes: 210
+    env:
+      FILE: shanty-macos-arm64.dmg
+      EXPECTED: ${{ needs.sign.outputs['arm64'] }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-before-notarisation-arm64
+          path: ${{ runner.temp }}/review
+      - name: Verify the reviewed file
+        run: |
+          cd "$RUNNER_TEMP/review"
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ && -f "$FILE" && ! -L "$FILE" ]]
+          printf '%s  %s\n' "$EXPECTED" "$FILE" | shasum -a 256 -c -
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            echo 'Check the previous submission ID before starting another run.' >&2
+            exit 1
+          fi
+      - name: Submit only the reviewed package to Apple
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_APP_PASSWORD: ${{ secrets.NOTARY_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/review"
+          [[ $APPLE_TEAM_ID == 2C88QC6Q3G ]]
+          auth=(--apple-id "${NOTARY_APPLE_ID:?}" --team-id "$APPLE_TEAM_ID" --password "${NOTARY_APP_PASSWORD:?}")
+          unset NOTARY_APPLE_ID NOTARY_APP_PASSWORD
+          xcrun notarytool submit "$FILE" "${auth[@]}" --no-wait --output-format json > submission.json
+          id=$(plutil -extract id raw submission.json)
+          [[ $id =~ ^[a-fA-F0-9-]{36}$ ]]
+          echo "Apple submission $id" | tee -a "$GITHUB_STEP_SUMMARY"
+          xcrun notarytool wait "$id" "${auth[@]}" --timeout 3h --output-format json > result.json
+          xcrun notarytool log "$id" "${auth[@]}" > report.json
+          /usr/bin/python3 -I -S - "$id" "$EXPECTED" <<'PY'
+          import json, sys
+          from pathlib import Path
+          report = json.loads(Path("report.json").read_bytes())
+          if (report.get("jobId", "").lower() != sys.argv[1].lower()
+                  or report.get("sha256", "").lower() != sys.argv[2]
+                  or report.get("status") != "Accepted"):
+              raise SystemExit("No matching acceptance from Apple. Check the submission log.")
+          print("Apple accepted the reviewed package.")
+          PY
+      - name: Staple the ticket and verify the download
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/review"
+          mkdir "$RUNNER_TEMP/final"
+          final="$RUNNER_TEMP/final/$FILE"
+          requirement='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
+          requirement+=' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          requirement+=' and certificate leaf[subject.OU] = "2C88QC6Q3G"'
+          cp "$FILE" "$final"
+          xcrun stapler staple "$final"
+          xcrun stapler validate "$final"
+          codesign --verify --strict -R="$requirement and identifier \"org.shanty.player.dmg\"" "$final"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$final"
+          mountpoint=$(mktemp -d "$RUNNER_TEMP/disk.XXXXXXXX")
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mountpoint" "$final"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          app="$mountpoint/Shanty.app"
+          codesign --verify --deep --strict -R="$requirement and identifier \"org.shanty.player\"" "$app"
+          [[ $(lipo -archs "$app/Contents/MacOS/Shanty") == arm64 ]]
+          spctl --assess --type execute --verbose=2 "$app"
+          cd "$RUNNER_TEMP/final"
+          echo "### Final download for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          shasum -a 256 "$FILE" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notarised-arm64
+          path: ${{ runner.temp }}/final/shanty-macos-arm64.dmg
+          if-no-files-found: error
+          retention-days: 14

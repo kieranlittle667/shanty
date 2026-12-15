@@ -1,97 +1,46 @@
 # Building and publishing releases
 
-This guide is for maintainers publishing signed Shanty releases. For ordinary development builds, see [building and testing](building.md).
+For development builds, see [building and testing](building.md). The updater reads public releases from the repository in `update/repository`. Keep the existing Minisign public key in `update/minisign.pub`. Changing it would stop installed copies accepting updates.
 
-## Initial setup
+## Mac updates
 
-### Release repository
+Use one disk image, `shanty-macos-arm64.dmg`. Version 0.7.1 looks for that name and checks the Minisign signature. Keep the same filename and update key for the notarised Developer ID image. Never replace an existing release's files or reuse its version.
 
-The updater reads the releases of the repository named in `update/repository`, which is this one. It doesn't sign in, so the repository has to stay public.
+## GitHub Actions setup
 
-### Update signing key
+Protect `main` and review workflow and signing script changes. Create these environments under **Settings, Environments** before running a release. For each, allow only the `main` branch, exclude tags, require a reviewer and disable bypass. Use a reviewer who can approve the run.
 
-Generate a key with [Minisign](https://jedisct1.github.io/minisign/) (`brew install minisign`):
+| Environment | Variables | Secrets |
+|---|---|---|
+| `macos-signing` | `APPLE_TEAM_ID` (`2C88QC6Q3G`), `DEVELOPER_ID_SHA1` (uppercase fingerprint of the Actions certificate) | `DEVELOPER_ID_P12_BASE64`, `DEVELOPER_ID_P12_PASSWORD` |
+| `macos-notarisation` | `APPLE_TEAM_ID` (`2C88QC6Q3G`) | `NOTARY_APPLE_ID`, `NOTARY_APP_PASSWORD` |
+| `release-approval` | None | `MINISIGN_KEY`, `MINISIGN_PASSWORD` |
 
-```sh
-mkdir -p ~/.minisign
-minisign -G -s ~/.minisign/shanty.key -p ~/.minisign/shanty.pub
-```
+Export only the Actions Developer ID Application identity as a password-protected PKCS#12 file. Store it as Base64 in `DEVELOPER_ID_P12_BASE64`. Use an app-specific password for Apple's notary service.
 
-Choose a strong password. Put the second line of `shanty.pub` in `update/minisign.pub`, and commit it. (This has been done. Making a new key stops existing copies accepting updates.)
-
-Whoever has the secret key and its password can send code to every copy of Shanty. Never put it in the repository, and keep a backup somewhere safe: if it is lost, installed copies can't be updated and people must download a new one by hand.
-
-### macOS signing certificate
-
-To create a local signing certificate:
-
-```sh
-sh scripts/mac-signing-setup.sh
-```
-
-## Building with GitHub Actions
-
-The **Release build** workflow does all of the steps under "Release checklist" except the first and the publishing, so no Mac is needed. It reads four secrets. Setting them copies your signing keys to GitHub: anyone who can change the workflows, or take over an account that can, could sign with them. Leave out the `MINISIGN` pair to keep the update key to yourself and sign with `scripts/sign-release.sh`.
-
-Run these in Terminal on the Mac that has the keys. If `gh auth status` says you aren't signed in, run `gh auth login` first.
-
-1. Export the certificate. Open Keychain Access (`open -a "Keychain Access"`), choose the **login** keychain and **My Certificates**, select **Shanty Local Code Signing** only, and choose **File, Export Items**. Save it as `shanty.p12` in your home folder (not one that syncs to iCloud) and give it a new password. Don't use `security export`, which takes every identity in the keychain.
-2. Store the certificate, then delete the exported file:
-
-   ```sh
-   base64 -i ~/shanty.p12 | gh secret set MACOS_CERTIFICATE --repo kieranlittle667/shanty
-   gh secret set MACOS_CERTIFICATE_PASSWORD --repo kieranlittle667/shanty
-   rm ~/shanty.p12
-   ```
-
-3. Store the update key, if you want GitHub to sign updates:
-
-   ```sh
-   gh secret set MINISIGN_KEY --repo kieranlittle667/shanty < ~/.minisign/shanty.key
-   gh secret set MINISIGN_PASSWORD --repo kieranlittle667/shanty
-   ```
-
-The commands that name no file ask for the value; type the password there.
-
-To build, choose **Actions, Release build, Run workflow** on GitHub, or:
-
-```sh
-gh workflow run release.yml --repo kieranlittle667/shanty -f draft=true
-```
-
-With `draft`, the signed files are attached to a draft release for the version in `Cargo.toml`, which you check and publish yourself. Without it they are only downloadable from the workflow run, for 14 days. The repository is public, so these runs are free.
-
-Check the workflow result and generated artifacts before publishing. If the Mac job fails with `MAC verification failed`, the stored certificate password doesn't match the exported file: export it again and set both secrets.
+`MINISIGN_KEY` is the contents of the existing secret key file. Keep encrypted backups of the signing identity and the update key. When moving secrets into environments, use the originals from secure storage. Remove repository-wide copies once you've confirmed the protected secrets work.
 
 ## Release checklist
 
-1. Raise `version` in the root `Cargo.toml`, run `cargo build` to update `Cargo.lock`, and commit.
-2. Build on each system:
+1. Raise the workspace version in `Cargo.toml`, run `cargo build` to update `Cargo.lock` and commit both files. Use the same reviewed commit on `main` for both workflows.
+2. Run `developer-id.yml` and review the signing request. Before approving `macos-notarisation`, inspect the DMG in `review-before-notarisation-arm64` and check its SHA-256. Approval sends that image to Apple.
+3. After the run succeeds, record its run ID and the lowercase SHA-256 of the **stapled DMG** in `notarised-arm64`. Stapling changes the file. Don't use the earlier digest or the digest of GitHub's archive.
+4. Choose **Actions, Release build, Run workflow**. Enter the run ID and final digest. Leave **draft** off for a rehearsal. The workflow checks the source run, the image and app signatures, the app version and architecture and Apple's ticket. Check the run and commit before approving the Minisign step.
+5. Download the `release` artefact within 14 days. Check the four files below, their four `.minisig` files and the hashes in the job summary. Test updates from the last public release on each platform and from an older Mac release that skips a version. Check saved settings and accounts survive the upgrade.
+6. If you requested a draft, review the exact files and destination before approving the draft job. It creates a draft in this repository for `v<version>`, targeting the reviewed commit. Check the tag, replace the placeholder notes and point Mac downloads to the Developer ID image. Publish manually after testing. The updater shows the release notes to people before they update.
 
-   | System | Command | Files in `target/release` |
-   |---|---|---|
-   | Windows | `cargo xtask release --installer` | `shanty-windows-x64.zip`, `shanty_setup-x64.exe` |
-   | macOS | `MACOS_SIGN_IDENTITY="Shanty Local Code Signing" cargo xtask release` | `shanty-macos-arm64.dmg` |
-   | Linux | `cargo xtask release` | `shanty-linux-x64.tar.gz` |
+| Platform | Required files, each with a matching `.minisig` |
+|---|---|
+| Windows | `shanty-windows-x64.zip`, `shanty_setup-x64.exe` |
+| macOS | `shanty-macos-arm64.dmg` |
+| Linux | `shanty-linux-x64.tar.gz` |
 
-3. Gather the files on the computer that has the key and sign them:
+If a check fails, leave the previous release in place. A missing certificate, update key or approval is a reason to stop the release. Don't upload an unsigned replacement.
 
-   ```sh
-   sh scripts/sign-release.sh shanty-windows-x64.zip shanty_setup-x64.exe shanty-macos-arm64.dmg shanty-linux-x64.tar.gz
-   ```
-
-4. Make a GitHub release in the releases repository, tagged with the version (`v0.2.0`). Attach every file **and** its `.minisig`. Don't rename them. The release notes are what people are shown before they update.
-
-If `MINISIGN_KEY` and `MINISIGN_PASSWORD` are set, `cargo xtask release` signs the packages itself, which suits an automated build. `MINISIGN_KEY` holds the contents of the secret key file, not its path.
-
-A build for Apple's notarisation would need a Developer ID certificate, which this project doesn't have. With one, name it in `MACOS_SIGN_IDENTITY`.
-
-## What updating does on each system
+## How updates are installed
 
 | System | What happens |
 |---|---|
 | Windows | The new installer runs, or the zip is unpacked over the program's folder, and Shanty restarts |
-| macOS | The app is copied out of the disk image and checked against the installed copy's certificate. Shanty quits, a short script swaps the apps and opens the new one, and Shanty says which version it now is. The script's output goes to `~/Library/Logs/Shanty/update.log` |
+| macOS | Shanty checks the copy in the disk image, quits and swaps the apps. The update log is in `~/Library/Logs/Shanty/update.log` |
 | Linux | The archive is unpacked over the program's folder and Shanty restarts |
-
-End-to-end updating has not been confirmed. Test an upgrade between versions on each supported platform before relying on automatic updates.
