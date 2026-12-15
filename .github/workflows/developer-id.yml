@@ -104,7 +104,7 @@ jobs:
             echo "### Review $file for Apple notarisation"
             echo "Commit $GITHUB_SHA, team 2C88QC6Q3G"
             echo
-            echo "SHA-256 `$digest`"
+            printf 'SHA-256 `%s`\n' "$digest"
             echo
             echo "Download review-before-notarisation-arm64. Approve macos-notarisation only after checking this exact file and destination."
           } >> "$GITHUB_STEP_SUMMARY"

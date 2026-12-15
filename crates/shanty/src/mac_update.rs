@@ -48,7 +48,7 @@ const DEVELOPER_ID: &str = concat!(
 const EXIT_WATCHDOG: Duration = Duration::from_secs(15);
 
 /// Runs after Shanty quits, so it can't be part of it. The paths arrive as arguments and never
-/// become part of the script. On any failure the installed app is kept or put back.
+/// become part of the script. Keep the original until macOS accepts the launch request.
 const INSTALL_SCRIPT: &str = r#"
 pid=$1 target=$2 staging=$3 version=$4 result=$5
 shift 5
@@ -58,6 +58,11 @@ trap '' HUP
 finish() {
     printf '%s\n' "$1" "$2" > "$result"
     printf '%s\n' "$2"
+}
+move_bundle() {
+    # mv can nest an app inside an occupied destination. Use rename(2) instead.
+    [ -d "$1" ] && [ ! -L "$1" ] && [ ! -e "$2" ] && [ ! -L "$2" ] &&
+        /usr/bin/perl -e 'rename $ARGV[0], $ARGV[1] or die "rename: $!\n"' "$1" "$2"
 }
 count=0
 while /bin/kill -0 "$pid" 2>/dev/null; do
@@ -69,14 +74,14 @@ while /bin/kill -0 "$pid" 2>/dev/null; do
     fi
     /bin/sleep 0.2
 done
-if ! /bin/mv "$target" "$old"; then
+if ! move_bundle "$target" "$old"; then
     finish error "The update couldn't replace the app, so the previous version was kept."
     /bin/rm -rf "$staging"
     /usr/bin/open "$target" "$@"
     exit 1
 fi
-if ! /bin/mv "$new" "$target"; then
-    if /bin/mv "$old" "$target"; then
+if ! move_bundle "$new" "$target"; then
+    if move_bundle "$old" "$target"; then
         finish error "The new version couldn't be moved into place, so the previous version was kept."
         /bin/rm -rf "$staging"
         /usr/bin/open "$target" "$@"
@@ -85,9 +90,21 @@ if ! /bin/mv "$new" "$target"; then
     fi
     exit 1
 fi
+# The new process may read its result before open returns.
 finish ok "$version"
-/bin/rm -rf "$staging"
-/usr/bin/open "$target" "$@"
+if /usr/bin/open "$target" "$@"; then
+    /bin/rm -rf "$staging"
+    exit 0
+fi
+if move_bundle "$target" "$new" && move_bundle "$old" "$target"; then
+    finish error "macOS couldn't open the update. The previous version was restored."
+    if ! /usr/bin/open "$target" "$@"; then
+        finish error "macOS couldn't open either version. The previous version is back at $target."
+    fi
+else
+    finish error "macOS couldn't open the update or restore the previous version. Recover it from $old."
+fi
+exit 1
 "#;
 
 /// One check at a time, so a startup check and Shift+F1 can't download twice.
@@ -484,8 +501,12 @@ mod tests {
     }
 
     fn run_script(target: &Path, staging: &Path, pid: u32) -> String {
+        run_script_with_open(target, staging, pid, "return 0")
+    }
+
+    fn run_script_with_open(target: &Path, staging: &Path, pid: u32, open: &str) -> String {
         let result = staging.with_extension("result");
-        let script = INSTALL_SCRIPT.replace("/usr/bin/open", "/usr/bin/true");
+        let script = format!("open_app() {{\n{open}\n}}\n{}", INSTALL_SCRIPT.replace("/usr/bin/open", "open_app"));
         Command::new("/bin/sh")
             .args(["-c", &script, "test"])
             .arg(pid.to_string())
@@ -578,6 +599,46 @@ mod tests {
         assert_eq!(run_script(&target, &staging, finished_pid()), "ok\n9.9.9\n");
         assert_eq!(version_of(&target), "9.9.9");
         assert!(!staging.exists());
+    }
+
+    #[test]
+    fn failed_launch_restores_and_reopens_the_previous_version() {
+        let root = TempDir::new().unwrap();
+        let target = root.0.join("Shanty with spaces.app");
+        bundle(&target, BUNDLE_ID, "1.0.0");
+        let staging = unique_dir(&root.0, STAGE_PREFIX).unwrap();
+        bundle(&staging.join("new.app"), BUNDLE_ID, "9.9.9");
+        let open = r#"
+            if [ ! -f "$result.first" ]; then
+                [ -d "$old" ] && [ "$1" = "$target" ] || exit 2
+                /bin/cp "$result" "$result.first"
+                return 1
+            fi
+            [ "$1" = "$target" ] && [ -d "$target" ] || exit 2
+            /bin/cp "$result" "$result.retry"
+        "#;
+        let result = run_script_with_open(&target, &staging, finished_pid(), open);
+        assert_eq!(fs::read_to_string(staging.with_extension("result.first")).unwrap(), "ok\n9.9.9\n");
+        assert!(result.starts_with("error\n") && result.contains("previous version was restored"), "{result}");
+        assert_eq!(fs::read_to_string(staging.with_extension("result.retry")).unwrap(), result);
+        assert_eq!(version_of(&target), "1.0.0");
+        assert_eq!(version_of(&staging.join("new.app")), "9.9.9");
+    }
+
+    #[test]
+    fn failed_launch_keeps_the_backup_if_the_recovery_path_is_occupied() {
+        let root = TempDir::new().unwrap();
+        let target = root.0.join("Shanty.app");
+        bundle(&target, BUNDLE_ID, "1.0.0");
+        let staging = unique_dir(&root.0, STAGE_PREFIX).unwrap();
+        bundle(&staging.join("new.app"), BUNDLE_ID, "9.9.9");
+        let open = r#"/bin/mkdir "$new" && return 1"#;
+        let result = run_script_with_open(&target, &staging, finished_pid(), open);
+        let backup = staging.join("previous.app");
+        assert!(result.starts_with("error\n") && result.contains(&*backup.to_string_lossy()), "{result}");
+        assert_eq!(version_of(&backup), "1.0.0");
+        assert_eq!(version_of(&target), "9.9.9");
+        assert_eq!(fs::read_dir(staging.join("new.app")).unwrap().count(), 0);
     }
 
     #[test]
