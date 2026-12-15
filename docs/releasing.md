@@ -91,7 +91,7 @@ A build for Apple's notarisation would need a Developer ID certificate, which th
 | System | What happens |
 |---|---|
 | Windows | The new installer runs, or the zip is unpacked over the program's folder, and Shanty restarts |
-| macOS | The disk image opens; you quit Shanty and drag the new app over the old one. Replacing it automatically needs an Apple developer certificate |
+| macOS | The app is copied out of the disk image and checked against the installed copy's certificate. Shanty quits, a short script swaps the apps and opens the new one, and Shanty says which version it now is. The script's output goes to `~/Library/Logs/Shanty/update.log` |
 | Linux | The archive is unpacked over the program's folder and Shanty restarts |
 
 End-to-end updating has not been confirmed. Test an upgrade between versions on each supported platform before relying on automatic updates.

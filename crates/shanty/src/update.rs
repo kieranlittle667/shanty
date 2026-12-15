@@ -4,6 +4,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use homeport::Homeport;
+#[cfg_attr(target_os = "macos", allow(unused_imports))]
 use ship_shape::{
     InstallKind, UpdateChannel, UpdaterConfig,
     ui::{self, CheckTrigger},
@@ -58,6 +59,9 @@ pub fn check_now(app: &Rc<App>) {
     match config() {
         Some(config) => {
             app.say("Checking for updates");
+            #[cfg(target_os = "macos")]
+            crate::mac_update::check(config, true);
+            #[cfg(not(target_os = "macos"))]
             ui::run_update_check(config, &app.frame, UpdateChannel::Stable, CheckTrigger::Manual);
         }
         None => app.alert("This copy of Shanty was built without updates, so it can't check for them."),
@@ -67,10 +71,15 @@ pub fn check_now(app: &Rc<App>) {
 /// Run once the window is up. Only an update worth offering says anything.
 pub fn at_startup(app: &Rc<App>) {
     ui::bring_to_front_after_update(&app.frame);
+    #[cfg(target_os = "macos")]
+    crate::mac_update::report_last_update();
     if !app.state.borrow().settings.check_updates {
         return;
     }
     if let Some(config) = config() {
+        #[cfg(target_os = "macos")]
+        crate::mac_update::check(config, false);
+        #[cfg(not(target_os = "macos"))]
         ui::run_update_check(config, &app.frame, UpdateChannel::Stable, CheckTrigger::Automatic);
     }
 }
