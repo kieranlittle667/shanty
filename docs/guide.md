@@ -186,6 +186,7 @@ How it works: the player cannot sign in to your server, so Shanty fetches each s
 ## Queue
 
 - Press Ctrl+E on an item to add it to the end of the queue, or Ctrl+Shift+Enter to play it next.
+- To play a playlist in random order, select it and choose Play shuffled from the context menu or the Item menu. Shanty turns shuffle on and starts from a random song. It works on albums, artists, genres and folders too, and on a song it shuffles the whole list the song is in. It has no keyboard shortcut unless you set one in Keyboard shortcuts.
 - To weave another playlist into what is queued, select it and open Item > Mix into the queue. Shanty asks how many songs, picks that many at random and spreads them evenly through the songs still waiting, leaving the playing song and the order of the rest alone. Songs already in the queue aren't added again. It works on albums, artists and genres too, and has no keyboard shortcut unless you set one in Keyboard shortcuts.
 - Press Ctrl+Shift+K to open the queue. It lists the playing song, then what comes next. Select a song and use Delete to remove it or Alt+Up and Alt+Down to change its position. After removing a song, Shanty says which one you're now on.
 - Press Ctrl+Shift+G to go to the playing song from anywhere.
