@@ -197,7 +197,27 @@ struct Connected {
     kind: String,
 }
 
-fn sign_in(server: &Server) -> Result<Connected, String> {
+/// How long the first connection after Shanty starts keeps trying. Just after launch, waking or
+/// signing in, the network or macOS's local network permission may not be ready yet, and the
+/// server then looks unreachable for a few seconds.
+const STARTUP_PATIENCE: Duration = Duration::from_secs(20);
+const RETRY_GAP: Duration = Duration::from_secs(2);
+
+/// Asks the server what it is. With `patient`, a network failure is tried again for a while.
+fn reach(api: &Subsonic, patient: bool) -> Result<String, Error> {
+    let deadline = Instant::now() + STARTUP_PATIENCE;
+    loop {
+        match api.connect() {
+            Err(Error::Network(why)) if patient && Instant::now() + RETRY_GAP < deadline => {
+                tracing::warn!(%why, "couldn't reach the server, trying again");
+                thread::sleep(RETRY_GAP);
+            }
+            result => return result,
+        }
+    }
+}
+
+fn sign_in(server: &Server, patient: bool) -> Result<Connected, String> {
     let secret = secrets::load(&server.id)?.ok_or("No password is saved for this server. Edit it in File, Servers.")?;
     let url = ServerUrl::parse(&server.url, server.allow_insecure).map_err(|e| e.to_string())?;
     let username = server.username.clone();
@@ -209,7 +229,10 @@ fn sign_in(server: &Server) -> Result<Connected, String> {
         AuthKind::ApiKey => Auth::ApiKey(Zeroizing::new(secret.to_string())),
     };
     let api = Subsonic::new(url.clone(), auth).map_err(|e| e.to_string())?;
-    let kind = api.connect().map_err(|e| e.to_string())?;
+    let kind = reach(&api, patient).map_err(|error| {
+        tracing::warn!(%error, "couldn't connect to the server");
+        error.to_string()
+    })?;
     // Navidrome's own API needs the password; an API key only opens the Subsonic one.
     let is_navidrome = kind.to_ascii_lowercase().starts_with("navidrome");
     let native = if is_navidrome && server.auth != AuthKind::ApiKey {
@@ -503,7 +526,8 @@ impl App {
         let username = server.username.clone();
         let name = server.name.clone();
         tasks::spawn(
-            move || sign_in(&server),
+            // Only the first connection is patient, so a wrong address still fails quickly.
+            move || sign_in(&server, number == 1),
             move |result| {
                 if app.connection.load(Ordering::SeqCst) != number {
                     return;

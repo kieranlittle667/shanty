@@ -141,9 +141,13 @@ fn package(built: &Path, name: &str, version: &str, documents: &[&Path]) -> Resu
         }
     }
 
+    // Only the release workflow builds the real app. macOS keeps permissions such as local network
+    // access by identifier, so a test copy sharing it can take that access away from the real one.
+    let identifier =
+        if env::var_os("SHANTY_RELEASE_BUILD").is_some() { "org.shanty.player" } else { "org.shanty.player.test" };
     let app = MacApp {
         name: "Shanty",
-        identifier: "org.shanty.player",
+        identifier,
         executable: "Shanty",
         version,
         icon: None,

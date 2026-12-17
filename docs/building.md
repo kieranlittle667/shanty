@@ -76,6 +76,6 @@ cargo xtask release
 
 Packages are produced in `target/release`: a Windows ZIP, macOS app bundle and DMG, or Linux tar.gz. On Windows, add `--installer` to build an Inno Setup installer as well. The packaging tool downloads Inno Setup if needed.
 
-Local macOS builds use an ad hoc signature unless you set `MACOS_SIGN_IDENTITY`. See [Releasing](releasing.md) for signing and notarisation.
+Local macOS builds use an ad hoc signature unless you set `MACOS_SIGN_IDENTITY`. They're identified as `org.shanty.player.test`, so macOS keeps their permissions, such as local network access, apart from the installed app's. Only the release workflow sets `SHANTY_RELEASE_BUILD`, which gives the app its real identifier. A test build can't install updates, which check for the real identifier. See [Releasing](releasing.md) for signing and notarisation.
 
 [Back to README](../README.md)
