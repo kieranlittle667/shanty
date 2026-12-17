@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Gives the Mac app its real identifier. Every other build is marked as a test copy.
+  SHANTY_RELEASE_BUILD: "1"
+
 jobs:
   check:
     name: Check the version and release notes
