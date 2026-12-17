@@ -1,7 +1,8 @@
 name: Release
 
 # Builds, signs, notarises and publishes the version in Cargo.toml, with the notes in
-# docs/release-notes/<version>.md. Run it from main.
+# docs/release-notes/<version>.md. Run it from main. Only the build needs Apple silicon, which
+# GitHub is often short of, so signing, notarising and checking run on Intel Macs.
 on:
   workflow_dispatch:
 
@@ -61,7 +62,7 @@ jobs:
     environment: macos-signing
     outputs:
       arm64: ${{ steps.review.outputs.arm64 }}
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -147,7 +148,7 @@ jobs:
     needs: mac-sign
     if: github.ref == 'refs/heads/main'
     environment: macos-notarisation
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 210
     outputs:
       digest: ${{ steps.final.outputs.digest }}
@@ -229,7 +230,7 @@ jobs:
   macos:
     name: Verify the notarised Mac image
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 25
     needs: mac-notarise
     env:
