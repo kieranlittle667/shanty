@@ -312,10 +312,19 @@ jobs:
           sparse-checkout: |
             scripts
             update
+      # Only the finished packages, not the Mac files from before signing and notarising.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: windows
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos
+          path: dist
       - name: Check all four packages
         run: bash scripts/check-release.sh packages
       - run: sudo apt-get update && sudo apt-get install -y minisign
