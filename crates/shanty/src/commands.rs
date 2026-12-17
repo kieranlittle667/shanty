@@ -32,6 +32,19 @@ pub fn applies(action: Action, item: &Item, view: &View, state: &State) -> bool 
         A::PlayNow | A::PlayNext | A::AddToQueue | A::MixIn => {
             item.playable() && !(matches!(item, Item::Radio(_)) && action != A::PlayNow)
         }
+        A::PlayShuffled => {
+            !in_jukebox
+                && matches!(
+                    item,
+                    Item::Song(_)
+                        | Item::Entry { .. }
+                        | Item::Artist(_)
+                        | Item::Album(_)
+                        | Item::Playlist(_)
+                        | Item::Genre(_)
+                        | Item::Directory(_)
+                )
+        }
         A::AddToPlaylist => item.playable() && !matches!(item, Item::Radio(_) | Item::Episode(_)),
         A::CopySongs => item.playable() && !matches!(item, Item::Radio(_) | Item::Episode(_)),
         A::PasteSongs => !state.copied.is_empty() && matches!(view, View::Queue | View::Playlist { .. }),
@@ -247,6 +260,7 @@ pub fn run(app: &Rc<App>, action: Action) {
     match action {
         A::Open => open(app, &item),
         A::PlayNow => play_now(app, &item),
+        A::PlayShuffled => play_shuffled(app, &item),
         A::PlayNext => enqueue(app, &item, true),
         A::AddToQueue => enqueue(app, &item, false),
         A::MixIn => mix_into_queue(app, &item),
@@ -417,17 +431,7 @@ fn play_now(app: &Rc<App>, item: &Item) {
         }
         Item::Song(_) | Item::Entry { .. } => {
             // Play the whole list from here, so it carries on to the next song.
-            let mut songs = Vec::new();
-            let mut start = 0;
-            let selected = app.selected().map(|(k, _)| k);
-            for (key, row) in app.items() {
-                if let Item::Song(s) | Item::Entry { song: s, .. } = row {
-                    if Some(&key) == selected.as_ref() {
-                        start = songs.len();
-                    }
-                    songs.push(s);
-                }
-            }
+            let (songs, start) = listed_songs(app);
             start_playing(app, songs, Some(start));
         }
         Item::Episode(episode) => {
@@ -455,6 +459,55 @@ fn play_now(app: &Rc<App>, item: &Item) {
                 },
             );
         }
+    }
+}
+
+/// The songs listed in the current view, and where the selected one is among them.
+fn listed_songs(app: &Rc<App>) -> (Vec<Song>, usize) {
+    let mut songs = Vec::new();
+    let mut start = 0;
+    let selected = app.selected().map(|(k, _)| k);
+    for (key, row) in app.items() {
+        if let Item::Song(s) | Item::Entry { song: s, .. } = row {
+            if Some(&key) == selected.as_ref() {
+                start = songs.len();
+            }
+            songs.push(s);
+        }
+    }
+    (songs, start)
+}
+
+/// Turns shuffle on and plays a playlist, album or anything else with songs from a random one.
+/// On a song, the whole list it is in is shuffled.
+fn play_shuffled(app: &Rc<App>, item: &Item) {
+    if matches!(item, Item::Song(_) | Item::Entry { .. }) {
+        let (songs, _) = listed_songs(app);
+        start_shuffled(app, songs);
+        return;
+    }
+    let Some(api) = app.api() else { return };
+    let item = item.clone();
+    background(app, "Fetching songs", move || songs_of(&item, &api), start_shuffled);
+}
+
+fn start_shuffled(app: &Rc<App>, songs: Vec<Song>) {
+    if songs.is_empty() {
+        app.say("There are no songs there.");
+        return;
+    }
+    let was_on = {
+        let state = &mut *app.state.borrow_mut();
+        let was_on = state.player.queue.shuffle();
+        // Turned on first, so the new queue is shuffled as it is made and starts on a random song.
+        state.player.queue.set_shuffle(true);
+        state.player.play_songs(songs, None, &state.settings);
+        was_on
+    };
+    app.update_now();
+    app.queue_shown_changed();
+    if !was_on {
+        app.say("Shuffle on");
     }
 }
 

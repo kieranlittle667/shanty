@@ -91,6 +91,7 @@ actions! {
 
     Open = Item, "&Open", "Enter";
     PlayNow = Item, "&Play", "Ctrl+Enter";
+    PlayShuffled = Item, "Play shu&ffled", "";
     PlayNext = Item, "Play &next", "Ctrl+Shift+Enter";
     AddToQueue = Item, "Add to &queue", "Ctrl+E";
     AddToPlaylist = Item, "Add to play&list…", "Ctrl+Shift+A";
