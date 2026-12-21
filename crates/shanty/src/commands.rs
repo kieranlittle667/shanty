@@ -446,10 +446,11 @@ fn play_now(app: &Rc<App>, item: &Item) {
         _ => {
             let Some(api) = app.api() else { return };
             let item = item.clone();
+            let library = app.library();
             background(
                 app,
                 "Fetching songs",
-                move || songs_of(&item, &api),
+                move || songs_of(&item, &api, library.as_deref()),
                 |app, songs| {
                     if songs.is_empty() {
                         app.say("There are no songs there.");
@@ -488,7 +489,8 @@ fn play_shuffled(app: &Rc<App>, item: &Item) {
     }
     let Some(api) = app.api() else { return };
     let item = item.clone();
-    background(app, "Fetching songs", move || songs_of(&item, &api), start_shuffled);
+    let library = app.library();
+    background(app, "Fetching songs", move || songs_of(&item, &api, library.as_deref()), start_shuffled);
 }
 
 fn start_shuffled(app: &Rc<App>, songs: Vec<Song>) {
@@ -523,10 +525,11 @@ fn start_playing(app: &Rc<App>, songs: Vec<Song>, start: Option<usize>) {
 fn enqueue(app: &Rc<App>, item: &Item, next: bool) {
     let Some(api) = app.api() else { return };
     let item = item.clone();
+    let library = app.library();
     background(
         app,
         "Fetching songs",
-        move || songs_of(&item, &api),
+        move || songs_of(&item, &api, library.as_deref()),
         move |app, songs| {
             let number = songs.len() as i64;
             {
@@ -559,10 +562,11 @@ fn mix_into_queue(app: &Rc<App>, item: &Item) {
         Err(_) => return app.alert("Enter a number of songs."),
     };
     let item = item.clone();
+    let library = app.library();
     background(
         app,
         "Fetching songs",
-        move || songs_of(&item, &api),
+        move || songs_of(&item, &api, library.as_deref()),
         move |app, songs| {
             if songs.is_empty() {
                 app.say("There are no songs there.");
@@ -828,11 +832,12 @@ fn rate(app: &Rc<App>, key: String, item: &Item, rating: u8) {
 fn add_to_playlist(app: &Rc<App>, item: &Item) {
     let Some(api) = app.api() else { return };
     let item = item.clone();
+    let library = app.library();
     let worker = Arc::clone(&api);
     background(
         app,
         "Fetching playlists",
-        move || Ok((songs_of(&item, &worker)?, worker.get_playlists(None)?)),
+        move || Ok((songs_of(&item, &worker, library.as_deref())?, worker.get_playlists(None)?)),
         move |app, (songs, playlists)| {
             let ids: Vec<String> = songs.into_iter().map(|s| s.id).collect();
             if ids.is_empty() {
@@ -869,10 +874,11 @@ fn add_to_playlist(app: &Rc<App>, item: &Item) {
 fn copy_songs(app: &Rc<App>, item: &Item) {
     let Some(api) = app.api() else { return };
     let item = item.clone();
+    let library = app.library();
     background(
         app,
         "Fetching songs",
-        move || songs_of(&item, &api),
+        move || songs_of(&item, &api, library.as_deref()),
         |app, songs| {
             if songs.is_empty() {
                 app.say("There are no songs there.");
@@ -960,11 +966,12 @@ fn paste_into_playlist(app: &Rc<App>, id: String, selected: Option<(String, Item
 fn send_to_jukebox(app: &Rc<App>, item: &Item) {
     let Some(api) = app.api() else { return };
     let item = item.clone();
+    let library = app.library();
     background(
         app,
         "Adding to the jukebox",
         move || {
-            let ids: Vec<String> = songs_of(&item, &api)?.into_iter().map(|s| s.id).collect();
+            let ids: Vec<String> = songs_of(&item, &api, library.as_deref())?.into_iter().map(|s| s.id).collect();
             let number = ids.len() as i64;
             api.jukebox_control("add", None, None, &ids, None)?;
             Ok(number)
@@ -1184,11 +1191,12 @@ fn download(app: &Rc<App>, item: &Item) {
     }
     let cancel = Arc::clone(&app.state.borrow().cancel_downloads);
     let item = item.clone();
+    let library = app.library();
     app.say("Downloading");
     let app = Rc::clone(app);
     tasks::spawn(
         move || -> std::result::Result<(usize, PathBuf), String> {
-            let songs = songs_of(&item, &api).map_err(|e| e.to_string())?;
+            let songs = songs_of(&item, &api, library.as_deref()).map_err(|e| e.to_string())?;
             for song in &songs {
                 if cancel.load(Ordering::Relaxed) {
                     return Err("Cancelled".into());

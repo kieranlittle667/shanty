@@ -211,12 +211,27 @@ impl View {
         }
     }
 
-    /// Fetches one page, starting `offset` items in. Blocks.
-    pub fn load(&self, api: &Subsonic, native: Option<&Native>, offset: u32) -> Result<Loaded> {
+    /// Whether the view shows only the chosen library, when one is chosen.
+    pub fn by_library(&self) -> bool {
+        matches!(
+            self,
+            Self::Artists
+                | Self::Albums { .. }
+                | Self::Random { .. }
+                | Self::GenreSongs { .. }
+                | Self::Starred
+                | Self::Search { .. }
+                | Self::Folders
+        )
+    }
+
+    /// Fetches one page, starting `offset` items in. `library` is the music folder to keep to, or
+    /// `None` for all of them. Blocks.
+    pub fn load(&self, api: &Subsonic, native: Option<&Native>, library: Option<&str>, offset: u32) -> Result<Loaded> {
         match self {
             // Filled by the window.
             Self::Queue | Self::History => all(Vec::new()),
-            Self::Artists => all(api.get_artists(None)?.into_iter().map(Item::Artist).collect()),
+            Self::Artists => all(api.get_artists(library)?.into_iter().map(Item::Artist).collect()),
             Self::Artist { id, name } => {
                 let artist = api.get_artist(id)?;
                 let mut items = vec![link("Top songs", View::TopSongs { artist: name.clone(), id: id.clone() })];
@@ -242,7 +257,7 @@ impl View {
                     from_year: years.map(|y| y.0),
                     to_year: years.map(|y| y.1),
                     genre: genre.clone(),
-                    music_folder: None,
+                    music_folder: library.map(str::to_owned),
                 };
                 let list = match api.get_album_list2(&query) {
                     Err(Error::NotSupported) => api.get_album_list(&query)?,
@@ -267,9 +282,13 @@ impl View {
                 link("Newest podcast episodes", View::NewestEpisodes),
                 link("Videos", View::Videos),
             ]),
-            Self::Random { genre, years } => {
-                all(songs(api.get_random_songs(100, genre.as_deref(), years.map(|y| y.0), years.map(|y| y.1), None)?))
-            }
+            Self::Random { genre, years } => all(songs(api.get_random_songs(
+                100,
+                genre.as_deref(),
+                years.map(|y| y.0),
+                years.map(|y| y.1),
+                library,
+            )?)),
             Self::Genres => {
                 let mut genres = api.get_genres()?;
                 genres.sort_by_key(|g| g.value.to_lowercase());
@@ -280,9 +299,9 @@ impl View {
                 link("Songs", View::GenreSongs { genre: genre.clone() }),
                 link("Random songs", View::Random { genre: Some(genre.clone()), years: None }),
             ]),
-            Self::GenreSongs { genre } => paged(songs(api.get_songs_by_genre(genre, PAGE, offset, None)?)),
+            Self::GenreSongs { genre } => paged(songs(api.get_songs_by_genre(genre, PAGE, offset, library)?)),
             Self::Starred => {
-                let starred = api.get_starred2(None)?;
+                let starred = api.get_starred2(library)?;
                 let mut items: Vec<Item> = starred.artist.into_iter().map(Item::Artist).collect();
                 items.extend(starred.album.into_iter().map(Item::Album));
                 items.extend(songs(starred.song));
@@ -291,7 +310,7 @@ impl View {
             Self::Search { query } => {
                 // The first page has artists and albums too; later pages are more songs.
                 let counts = if offset == 0 { [30, 50, PAGE] } else { [0, 0, PAGE] };
-                let found = api.search3(query, counts, [0, 0, offset], None)?;
+                let found = api.search3(query, counts, [0, 0, offset], library)?;
                 let more = found.song.len() >= PAGE as usize;
                 let mut items: Vec<Item> = found.artist.into_iter().map(Item::Artist).collect();
                 items.extend(found.album.into_iter().map(Item::Album));
@@ -302,7 +321,12 @@ impl View {
                 let found = api.search(None, None, None, Some(query), PAGE, offset, None)?;
                 paged(songs(found.matches))
             }
-            Self::Folders => all(api.get_music_folders()?.into_iter().map(Item::Folder).collect()),
+            Self::Folders => all(api
+                .get_music_folders()?
+                .into_iter()
+                .filter(|f| library.is_none_or(|id| f.id == id))
+                .map(Item::Folder)
+                .collect()),
             Self::Indexes { folder } => {
                 let indexes = api.get_indexes(Some(folder), None)?;
                 let mut items: Vec<Item> = indexes
@@ -404,8 +428,9 @@ impl View {
     }
 }
 
-/// The songs a row stands for, for playing or adding to a list. Blocks.
-pub fn songs_of(item: &Item, api: &Subsonic) -> Result<Vec<Song>> {
+/// The songs a row stands for, for playing or adding to a list. A genre keeps to `library`.
+/// Blocks.
+pub fn songs_of(item: &Item, api: &Subsonic, library: Option<&str>) -> Result<Vec<Song>> {
     Ok(match item {
         Item::Album(a) => api.get_album(&a.id)?.song,
         Item::Artist(a) => {
@@ -416,7 +441,7 @@ pub fn songs_of(item: &Item, api: &Subsonic) -> Result<Vec<Song>> {
             songs
         }
         Item::Playlist(p) => api.get_playlist(&p.id)?.entry,
-        Item::Genre(g) => genre_songs(api, &g.value)?,
+        Item::Genre(g) => genre_songs(api, &g.value, library)?,
         Item::Directory(d) => directory_songs(api, &d.id, 0)?,
         Item::Record { value, .. } => {
             let id = crate::items::field(value, "mediaFileId");
@@ -427,11 +452,11 @@ pub fn songs_of(item: &Item, api: &Subsonic) -> Result<Vec<Song>> {
 }
 
 /// Every song of a genre, which the server only hands out a page at a time.
-fn genre_songs(api: &Subsonic, genre: &str) -> Result<Vec<Song>> {
+fn genre_songs(api: &Subsonic, genre: &str, library: Option<&str>) -> Result<Vec<Song>> {
     let mut songs = Vec::new();
     // The limit stops a server that ignores the offset from being asked for ever.
     for page in 0..200 {
-        let found = api.get_songs_by_genre(genre, PAGE, page * PAGE, None)?;
+        let found = api.get_songs_by_genre(genre, PAGE, page * PAGE, library)?;
         let last = found.len() < PAGE as usize;
         songs.extend(found);
         if last {

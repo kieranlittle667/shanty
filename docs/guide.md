@@ -93,6 +93,7 @@ These are the default shortcuts. Change them from File > Keyboard shortcuts. On 
 | Artists | Ctrl+Shift+T | Command+Shift+T |
 | Albums | Ctrl+Shift+U | Command+Shift+U |
 | Playlists | Ctrl+Shift+P | Command+Shift+P |
+| Choose a library | Ctrl+Shift+F | Command+Shift+F |
 
 ### Playback
 
@@ -220,6 +221,12 @@ The fields and operators are described in [Navidrome's documentation](https://ww
 ## Library and item commands
 
 Use Ctrl+F to search, or choose a section to browse. Each section remembers its position. Press Enter on a section in the sections list to start again at its top. For long lists, select **More results** and press Enter to load the next 500 rows. Use Go > Albums by year to filter albums.
+
+### Choosing a library
+
+If your account can use more than one library on the server, Go > Choose a library (Ctrl+Shift+F, or Command+Shift+F on a Mac) lets you browse just one of them, or all of them together. The command only appears in the Go menu when there's more than one library.
+
+The choice applies to Artists, Albums, Starred, random songs, a genre's songs, Search and Folders, and the list heading says which library you're in, for example "Artists in Audiobooks". Playing a whole genre keeps to the chosen library too. Playlists, internet radio and podcasts aren't tied to a library, so they always show everything. Shanty remembers the choice for each server.
 
 The Item menu and context menu provide actions for the selected item. Depending on the item and server, these include starring, rating, similar songs, artist information, file tags, streaming information, playlist membership, cover art, uploading or removing pictures and refreshing metadata.
 

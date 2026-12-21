@@ -22,7 +22,11 @@ use key_chord::KeyChord;
 use quiet_list::QuietList;
 use quiet_list::Select;
 use shanty_api::{
-    Auth, Error, ServerUrl, Subsonic, Zeroizing, events::read_events, models::Song, native::Native, subsonic::MAX_IDS,
+    Auth, Error, ServerUrl, Subsonic, Zeroizing,
+    events::read_events,
+    models::{Named, Song},
+    native::Native,
+    subsonic::MAX_IDS,
 };
 use shanty_core::{
     audio::State as Audio,
@@ -90,6 +94,8 @@ pub struct State {
     pub admin: bool,
     pub player: Player,
     pub username: String,
+    /// The server's libraries (music folders), as this user sees them.
+    pub libraries: Vec<Named>,
     sections: Vec<(&'static str, View)>,
     /// One stack of opened views per section.
     stacks: Vec<Vec<Page>>,
@@ -131,11 +137,12 @@ pub struct App {
     connection: Arc<AtomicU64>,
 }
 
-fn menu_bar(settings: &Settings) -> MenuBar {
+/// The menus. The library switcher is only there when there's more than one library.
+fn menu_bar(settings: &Settings, libraries: bool) -> MenuBar {
     let mut bar = MenuBar::builder();
     for name in MenuName::ALL {
         let menu = Menu::builder().build();
-        for &action in Action::ALL.iter().filter(|a| a.menu() == name) {
+        for &action in Action::ALL.iter().filter(|a| a.menu() == name && (libraries || **a != Action::ChooseLibrary)) {
             let shortcut = action
                 .chord(&settings.shortcuts)
                 .filter(menu_may_claim)
@@ -195,6 +202,7 @@ struct Connected {
     native: Option<Native>,
     admin: bool,
     kind: String,
+    libraries: Vec<Named>,
 }
 
 /// How long the first connection after Shanty starts keeps trying. Just after launch, waking or
@@ -246,14 +254,19 @@ fn sign_in(server: &Server, patient: bool) -> Result<Connected, String> {
         Some(native) => native.session().is_admin,
         None => !username.is_empty() && api.get_user(&username).is_ok_and(|u| u.admin_role),
     };
-    Ok(Connected { api, native, admin, kind })
+    // A server without libraries, or one that won't say, is browsed whole.
+    let libraries = api
+        .get_music_folders()
+        .inspect_err(|error| tracing::warn!(%error, "couldn't fetch the libraries"))
+        .unwrap_or_default();
+    Ok(Connected { api, native, admin, kind, libraries })
 }
 
 impl App {
     pub fn open(settings: Settings, dir: PathBuf) -> Rc<Self> {
         let frame = Frame::builder().with_title("Shanty").build();
         window_geometry::apply_defaults(&frame, Size::new(900, 600), Size::new(480, 320));
-        frame.set_menu_bar(menu_bar(&settings));
+        frame.set_menu_bar(menu_bar(&settings, false));
         frame.create_status_bar(2, 0, -1, "status");
         let panel = Panel::builder(&frame).build();
 
@@ -325,6 +338,7 @@ impl App {
                 admin: false,
                 player,
                 username: String::new(),
+                libraries: Vec::new(),
                 sections: Vec::new(),
                 stacks: Vec::new(),
                 section: 0,
@@ -495,7 +509,10 @@ impl App {
 
     /// Redraws the menus after shortcuts change.
     pub fn rebuild_menus(&self) {
-        let bar = menu_bar(&self.state.borrow().settings);
+        let bar = {
+            let state = self.state.borrow();
+            menu_bar(&state.settings, state.libraries.len() > 1)
+        };
         self.frame.set_menu_bar(bar);
     }
 
@@ -512,6 +529,7 @@ impl App {
             state.native = None;
             state.admin = false;
             state.username.clear();
+            state.libraries.clear();
             state.path_start = None;
             // Another server wouldn't know these songs.
             state.copied.clear();
@@ -550,8 +568,10 @@ impl App {
             state.native.clone_from(&native);
             state.admin = connected.admin;
             state.username = username;
+            state.libraries = connected.libraries;
             state.settings.sync_queue
         };
+        self.rebuild_menus();
         self.reset_sections();
         self.say(&format!("Connected to {name}"));
         tracing::info!(kind = connected.kind, "connected");
@@ -636,6 +656,70 @@ impl App {
         if let Err(error) = started {
             tracing::warn!(%error, "couldn't follow server events");
         }
+    }
+
+    // Libraries.
+
+    /// The library being browsed, as its id and name, if one is chosen. A choice the server no
+    /// longer has, or a server with only one library, browses everything.
+    fn chosen_library(&self) -> Option<Named> {
+        let state = self.state.borrow();
+        let id = &state.settings.active()?.library;
+        if id.is_empty() || state.libraries.len() < 2 {
+            return None;
+        }
+        state.libraries.iter().find(|l| &l.id == id).cloned()
+    }
+
+    /// The id of the library being browsed, or `None` for all of them.
+    pub fn library(&self) -> Option<String> {
+        self.chosen_library().map(|l| l.id)
+    }
+
+    /// A view's title, saying which library it keeps to.
+    fn title_of(&self, view: &View) -> String {
+        match self.chosen_library() {
+            Some(library) if view.by_library() => format!("{} in {}", view.title(), library.name),
+            _ => view.title(),
+        }
+    }
+
+    /// Asks which library to browse.
+    fn choose_library(self: &Rc<Self>) {
+        let (libraries, current) = {
+            let state = self.state.borrow();
+            let current = state.settings.active().map(|s| s.library.clone()).unwrap_or_default();
+            (state.libraries.clone(), current)
+        };
+        if libraries.len() < 2 {
+            self.say("This server has only one library.");
+            return;
+        }
+        let mut names = vec!["All libraries".to_owned()];
+        names.extend(libraries.iter().map(|l| l.name.clone()));
+        let selected = libraries.iter().position(|l| l.id == current).map_or(0, |i| i + 1);
+        let Some(chosen) = dialogs::choose(&self.frame, "Choose a library", "&Library to browse", &names, selected)
+        else {
+            return;
+        };
+        let id = chosen.checked_sub(1).and_then(|i| libraries.get(i)).map(|l| l.id.clone()).unwrap_or_default();
+        {
+            let mut state = self.state.borrow_mut();
+            let active = state.settings.active().map(|s| s.id.clone());
+            if let Some(server) = state.settings.servers.iter_mut().find(|s| Some(&s.id) == active.as_ref()) {
+                server.library = id;
+            }
+            // Whatever was open inside a section may be from another library.
+            for stack in &mut state.stacks {
+                stack.truncate(1);
+                if let Some(page) = stack.first_mut() {
+                    page.selected = None;
+                }
+            }
+        }
+        self.save_settings();
+        self.say(&format!("Browsing {}", names[chosen]));
+        self.load(false);
     }
 
     // Sections and views.
@@ -744,13 +828,14 @@ impl App {
     /// Fetches the current view afresh. `speak` says what was opened.
     pub fn load(self: &Rc<Self>, speak: bool) {
         let view = self.view();
+        let library = self.library();
         let (generation, api, native) = {
             let mut state = self.state.borrow_mut();
             state.generation += 1;
             state.offset = 0;
             (state.generation, state.api.clone(), state.native.clone())
         };
-        let title = clean(&view.title());
+        let title = clean(&self.title_of(&view));
         self.heading.set_label(&title.replace('&', "&&"));
         self.list.set_name(&title);
         if let Some(items) = self.player_items(&view) {
@@ -765,7 +850,7 @@ impl App {
         self.status(&format!("Loading {title}"));
         let app = Rc::clone(self);
         tasks::spawn(
-            move || view.load(&api, native.as_deref(), 0),
+            move || view.load(&api, native.as_deref(), library.as_deref(), 0),
             move |result| {
                 if app.state.borrow().generation != generation {
                     return;
@@ -804,7 +889,7 @@ impl App {
             items.push(Item::Note("Nothing here".into()));
         }
         self.show_items(items, select, false);
-        let title = self.view().title();
+        let title = self.title_of(&self.view());
         let message = format!("{title}, {}", count(number, "item", "items"));
         if speak {
             self.say(&message);
@@ -820,7 +905,7 @@ impl App {
         self.state.borrow_mut().items = items;
         self.list.update_labelled(labels, select);
         if speak {
-            self.say(&format!("{}, {}", self.view().title(), count(number, "item", "items")));
+            self.say(&format!("{}, {}", self.title_of(&self.view()), count(number, "item", "items")));
         }
     }
 
@@ -846,6 +931,7 @@ impl App {
 
     fn load_more(self: &Rc<Self>) {
         let view = self.view();
+        let library = self.library();
         let (generation, api, native, offset) = {
             let mut state = self.state.borrow_mut();
             if state.loading_more {
@@ -862,7 +948,7 @@ impl App {
         self.say("Loading more");
         let app = Rc::clone(self);
         tasks::spawn(
-            move || view.load(&api, native.as_deref(), offset),
+            move || view.load(&api, native.as_deref(), library.as_deref(), offset),
             move |result| {
                 app.state.borrow_mut().loading_more = false;
                 if app.state.borrow().generation != generation {
@@ -1209,6 +1295,7 @@ impl App {
             A::GoArtists => self.go_to(&View::Artists),
             A::GoAlbums => self.go_to(&View::AlbumsMenu),
             A::GoPlaylists => self.go_to(&View::Playlists),
+            A::ChooseLibrary => self.choose_library(),
             A::Open if matches!(self.selected(), Some((_, Item::More))) => self.load_more(),
             _ => commands::run(self, action),
         }

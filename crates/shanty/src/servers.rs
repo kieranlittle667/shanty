@@ -199,6 +199,7 @@ fn first_admin(app: &Rc<App>) {
         username: username.clone(),
         auth: AuthKind::Token,
         allow_insecure: answers.checked(4),
+        library: String::new(),
     };
     let id = server.id.clone();
     background(
