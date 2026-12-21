@@ -31,6 +31,8 @@ pub struct Server {
     pub auth: AuthKind,
     /// Allow plain `http` to another computer.
     pub allow_insecure: bool,
+    /// The library (music folder) browsed, by id. Empty browses them all.
+    pub library: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

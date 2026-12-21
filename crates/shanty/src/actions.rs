@@ -146,6 +146,7 @@ actions! {
     GoArtists = Go, "&Artists", "Ctrl+Shift+T";
     GoAlbums = Go, "A&lbums", "Ctrl+Shift+U";
     GoPlaylists = Go, "&Playlists", "Ctrl+Shift+P";
+    ChooseLibrary = Go, "Choose a l&ibrary…", "Ctrl+Shift+F";
 
     ServerInfo = Server, "Server &information…", "";
     ScanLibrary = Server, "&Scan the library", "";
