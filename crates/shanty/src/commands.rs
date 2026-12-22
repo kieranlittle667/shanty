@@ -143,7 +143,7 @@ pub fn background<T: Send + 'static>(
 /// Runs a change, says `message`, and fetches the view again.
 pub fn change(app: &Rc<App>, doing: &str, message: &'static str, work: impl FnOnce() -> Result<()> + Send + 'static) {
     background(app, doing, work, move |app, ()| {
-        app.load(false);
+        app.reload();
         app.say(message);
     });
 }
@@ -172,7 +172,7 @@ fn edit_list(
         app.state.borrow_mut().editing_list = false;
         match result {
             Ok(()) => {
-                app.load(false);
+                app.reload();
                 app.say(&message);
             }
             Err(error) => app.alert(&format!("{doing} failed. {error}")),
@@ -248,7 +248,7 @@ pub fn run(app: &Rc<App>, action: Action) {
         | A::JukeboxVolume => return crate::admin::server_command(app, action),
         _ => {}
     }
-    let Some((key, item)) = app.selected() else {
+    let Some((_, item)) = app.selected() else {
         app.say("Nothing is selected.");
         return;
     };
@@ -267,13 +267,13 @@ pub fn run(app: &Rc<App>, action: Action) {
         A::AddToPlaylist => add_to_playlist(app, &item),
         A::CopySongs => copy_songs(app, &item),
         A::SendToJukebox => send_to_jukebox(app, &item),
-        A::Star => star(app, key, &item),
-        A::Rate0 => rate(app, key, &item, 0),
-        A::Rate1 => rate(app, key, &item, 1),
-        A::Rate2 => rate(app, key, &item, 2),
-        A::Rate3 => rate(app, key, &item, 3),
-        A::Rate4 => rate(app, key, &item, 4),
-        A::Rate5 => rate(app, key, &item, 5),
+        A::Star => star(app, &item),
+        A::Rate0 => rate(app, &item, 0),
+        A::Rate1 => rate(app, &item, 1),
+        A::Rate2 => rate(app, &item, 2),
+        A::Rate3 => rate(app, &item, 3),
+        A::Rate4 => rate(app, &item, 4),
+        A::Rate5 => rate(app, &item, 5),
         A::Download => download(app, &item),
         A::Share => share(app, &item),
         A::Properties => properties(app, &item),
@@ -531,6 +531,10 @@ fn enqueue(app: &Rc<App>, item: &Item, next: bool) {
         "Fetching songs",
         move || songs_of(&item, &api, library.as_deref()),
         move |app, songs| {
+            if songs.is_empty() {
+                app.say("There are no songs there.");
+                return;
+            }
             let number = songs.len() as i64;
             {
                 let mut state = app.state.borrow_mut();
@@ -762,7 +766,7 @@ fn filter_years(app: &Rc<App>) {
 
 // Marking and organising.
 
-fn star(app: &Rc<App>, key: String, item: &Item) {
+fn star(app: &Rc<App>, item: &Item) {
     let Some(api) = app.api() else { return };
     let Some(id) = item.annotation_id().map(str::to_owned) else { return };
     let starred = item.starred();
@@ -784,15 +788,15 @@ fn star(app: &Rc<App>, key: String, item: &Item) {
         move |app, ()| {
             let mark = (!starred).then(|| "now".to_owned());
             app.state.borrow_mut().player.change_song(&song_id, |s| s.starred.clone_from(&mark));
-            app.change_item(&key, |item| match item {
-                Item::Artist(a) => a.starred = mark,
-                Item::Album(a) => a.starred = mark,
+            app.change_items(&song_id, |item| match item {
+                Item::Artist(a) => a.starred.clone_from(&mark),
+                Item::Album(a) => a.starred.clone_from(&mark),
                 Item::Directory(s)
                 | Item::Song(s)
                 | Item::Queued { song: s, .. }
                 | Item::Played { song: s, .. }
-                | Item::Entry { song: s, .. } => s.starred = mark,
-                Item::Bookmark(b) => b.entry.starred = mark,
+                | Item::Entry { song: s, .. } => s.starred.clone_from(&mark),
+                Item::Bookmark(b) => b.entry.starred.clone_from(&mark),
                 _ => {}
             });
             app.say(if starred { "Unstarred" } else { "Starred" });
@@ -800,7 +804,7 @@ fn star(app: &Rc<App>, key: String, item: &Item) {
     );
 }
 
-fn rate(app: &Rc<App>, key: String, item: &Item, rating: u8) {
+fn rate(app: &Rc<App>, item: &Item, rating: u8) {
     let Some(api) = app.api() else { return };
     let Some(id) = item.annotation_id().map(str::to_owned) else { return };
     background(
@@ -813,7 +817,7 @@ fn rate(app: &Rc<App>, key: String, item: &Item, rating: u8) {
         move |app, ()| {
             let mark = (rating > 0).then_some(i64::from(rating));
             app.state.borrow_mut().player.change_song(&id, |s| s.user_rating = mark);
-            app.change_item(&key, |item| match item {
+            app.change_items(&id, |item| match item {
                 Item::Artist(a) => a.user_rating = mark,
                 Item::Album(a) => a.user_rating = mark,
                 Item::Directory(s)
@@ -972,11 +976,18 @@ fn send_to_jukebox(app: &Rc<App>, item: &Item) {
         "Adding to the jukebox",
         move || {
             let ids: Vec<String> = songs_of(&item, &api, library.as_deref())?.into_iter().map(|s| s.id).collect();
-            let number = ids.len() as i64;
-            api.jukebox_control("add", None, None, &ids, None)?;
-            Ok(number)
+            if !ids.is_empty() {
+                api.jukebox_control("add", None, None, &ids, None)?;
+            }
+            Ok(ids.len() as i64)
         },
-        |app, number| app.say(&format!("Added {} to the jukebox", count(number, "song", "songs"))),
+        |app, number| {
+            if number == 0 {
+                app.say("There are no songs there.");
+            } else {
+                app.say(&format!("Added {} to the jukebox", count(number, "song", "songs")));
+            }
+        },
     );
 }
 
@@ -1222,11 +1233,18 @@ fn download(app: &Rc<App>, item: &Item) {
     );
 }
 
-/// When a share or link should stop working, from a number of days.
-pub fn expiry(days: &str) -> Option<i64> {
-    let days: i64 = days.trim().parse().ok().filter(|d| *d > 0)?;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?;
-    i64::try_from(now.as_millis()).ok()?.checked_add(days.checked_mul(86_400_000)?)
+/// When a share should stop working, from a number of days. `None` if nothing was entered.
+pub fn expiry(days: &str) -> std::result::Result<Option<i64>, &'static str> {
+    let days = days.trim();
+    if days.is_empty() {
+        return Ok(None);
+    }
+    let from_now = || {
+        let days: i64 = days.parse().ok().filter(|d| *d > 0)?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?;
+        i64::try_from(now.as_millis()).ok()?.checked_add(days.checked_mul(86_400_000)?)
+    };
+    from_now().map(Some).ok_or("Enter how many days until it expires as a whole number, such as 7, or leave it empty.")
 }
 
 fn share(app: &Rc<App>, item: &Item) {
@@ -1244,7 +1262,10 @@ fn share(app: &Rc<App>, item: &Item) {
         return;
     };
     let description = answers.trimmed(0);
-    let expires = expiry(&answers.text(1));
+    let expires = match expiry(&answers.text(1)) {
+        Ok(expires) => expires,
+        Err(why) => return app.alert(why),
+    };
     background(
         app,
         "Creating the share",
@@ -1457,4 +1478,18 @@ fn export_playlist(app: &Rc<App>, item: &Item) {
         },
         |app, path| app.say(&format!("Saved to {}", path.display())),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_share_only_expires_as_asked() {
+        assert_eq!(expiry(" "), Ok(None));
+        assert!(matches!(expiry(" 7 "), Ok(Some(at)) if at > 0));
+        for wrong in ["seven", "0", "-1", "1.5", "9223372036854775807"] {
+            assert!(expiry(wrong).is_err(), "{wrong}");
+        }
+    }
 }

@@ -188,7 +188,7 @@ impl MacList {
         }
     }
 
-    fn selected_index(&self) -> Option<usize> {
+    pub fn selected_index(&self) -> Option<usize> {
         self.control.get_selected_row().filter(|row| *row < self.rows.borrow().len())
     }
 

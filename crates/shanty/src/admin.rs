@@ -8,7 +8,7 @@ use shanty_core::{config::AuthKind, secrets};
 
 use crate::{
     actions::Action,
-    app::{App, COMMAND},
+    app::{App, COMMAND, save_queue_briefly},
     commands::{self, background, change},
     dialogs::{self, Field, check, choice, form, secret, text},
     items::{Item, field, record_id},
@@ -239,7 +239,10 @@ pub fn edit(app: &Rc<App>, item: &Item) {
                 return;
             };
             let description = answers.trimmed(0);
-            let expires = commands::expiry(&answers.text(1));
+            let expires = match commands::expiry(&answers.text(1)) {
+                Ok(expires) => expires,
+                Err(why) => return app.alert(why),
+            };
             change(app, "Saving the share", "Share saved", move || api.update_share(&id, Some(&description), expires));
         }
         Item::Bookmark(bookmark) => {
@@ -483,7 +486,7 @@ pub fn server_command(app: &Rc<App>, action: Action) {
                 "Creating the key",
                 move || native.create("player", &json!({ "name": name, "apiKey": key })),
                 move |app, _| {
-                    app.load(false);
+                    app.reload();
                     dialogs::show_text(
                         &app.frame,
                         "API key",
@@ -598,10 +601,15 @@ fn change_password(app: &Rc<App>, api: Arc<Subsonic>) {
         app.alert("The new passwords are empty or don't match.");
         return;
     }
+    // Signing in again clears the queue, and the old password won't save it by then.
+    let unsaved = app.unsaved_queue();
     background(
         app,
         "Changing the password",
         move || {
+            if let Some(unsaved) = unsaved {
+                save_queue_briefly(unsaved);
+            }
             match native {
                 // Navidrome doesn't allow this through the Subsonic API.
                 Some(native) => {
