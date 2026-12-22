@@ -23,6 +23,11 @@ fn is_direction_control(c: char) -> bool {
 
 /// Turns any text into one safe file name, never a path.
 pub fn safe_file_name(name: &str) -> String {
+    safe_name_within(name, MAX_NAME_BYTES)
+}
+
+/// [`safe_file_name`], in at most `limit` bytes.
+fn safe_name_within(name: &str, limit: usize) -> String {
     let cleaned: String = name
         .chars()
         .filter(|c| !c.is_control() && !is_direction_control(*c))
@@ -33,18 +38,18 @@ pub fn safe_file_name(name: &str) -> String {
         .collect();
     // Leading dots hide files; Windows drops trailing dots and spaces.
     let mut result = cleaned.trim_matches(|c| c == '.' || c == ' ').to_owned();
-    if result.len() > MAX_NAME_BYTES {
+    let first = result.split('.').next().unwrap_or_default().trim().to_ascii_lowercase();
+    if RESERVED.contains(&first.as_str()) {
+        result.insert(0, '_');
+    }
+    if result.len() > limit {
         let (stem, extension) = split_extension(&result);
-        let keep = MAX_NAME_BYTES.saturating_sub(extension.len());
+        let keep = limit.saturating_sub(extension.len());
         let mut end = keep.min(stem.len());
         while !stem.is_char_boundary(end) {
             end -= 1;
         }
-        result = format!("{}{extension}", &stem[..end]);
-    }
-    let first = result.split('.').next().unwrap_or_default().trim().to_ascii_lowercase();
-    if RESERVED.contains(&first.as_str()) {
-        result.insert(0, '_');
+        result = format!("{}{extension}", stem[..end].trim_end_matches(['.', ' ']));
     }
     if result.is_empty() { "download".into() } else { result }
 }
@@ -60,7 +65,12 @@ const MEDIA: [&str; 28] = [
 pub fn safe_media_name(name: &str) -> String {
     let safe = safe_file_name(name);
     let known = safe.rsplit_once('.').is_some_and(|(_, ext)| MEDIA.contains(&ext.to_ascii_lowercase().as_str()));
-    if known { safe } else { safe_file_name(&format!("{safe}.download")) }
+    if known {
+        return safe;
+    }
+    // Shortened first, so that the ending is never what is cut off.
+    const ENDING: &str = ".download";
+    format!("{}{ENDING}", safe_name_within(name, MAX_NAME_BYTES - ENDING.len()))
 }
 
 /// Splits `name.ext` into `name` and `.ext`. Long or odd extensions don't count.
@@ -152,6 +162,13 @@ mod tests {
         assert_eq!(safe_media_name("01 Song.FLAC"), "01 Song.FLAC");
         for bad in ["setup.exe", "a.mp3.lnk", "run.bat", "noending", "x.hta"] {
             assert!(safe_media_name(bad).ends_with(".download"), "{bad}");
+        }
+        for length in 160..200 {
+            for ending in [".exe", ".mp3.lnk", ".exe .", ""] {
+                let name = safe_media_name(&format!("{}{ending}", "a".repeat(length)));
+                assert!(name.ends_with(".download"), "{length} {ending}: {name}");
+                assert!(name.len() <= MAX_NAME_BYTES, "{length} {ending}: {name}");
+            }
         }
     }
 

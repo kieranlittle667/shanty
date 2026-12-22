@@ -52,12 +52,14 @@ pub fn open_radio(address: &str) -> Result<MediaResponse> {
         if !is_playlist(&address, &response.content_type) {
             return Ok(response);
         }
-        let mut text = String::new();
+        let mut data = Vec::new();
         response
             .reader
             .take(MAX_PLAYLIST)
-            .read_to_string(&mut text)
+            .read_to_end(&mut data)
             .map_err(|_| Error::BadResponse("unreadable station playlist".into()))?;
+        // Station names are often in an older encoding. The addresses are plain ASCII either way.
+        let text = String::from_utf8_lossy(&data);
         if text.contains("#EXT-X-") {
             return Err(Error::BadResponse("HLS stations can't be played".into()));
         }
@@ -76,5 +78,43 @@ mod tests {
         assert_eq!(first_entry(pls).as_deref(), Some("https://radio.example/stream"));
         let m3u = "#EXTM3U\n#EXTINF:-1,x\nfile:///etc/passwd\nhttp://radio.example/a";
         assert_eq!(first_entry(m3u).as_deref(), Some("http://radio.example/a"));
+    }
+
+    /// Serves a playlist whose title is Latin-1, then the station it names.
+    #[test]
+    fn a_playlist_that_is_not_utf8_still_opens() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let stream = format!("{address}/live");
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(socket.try_clone().unwrap());
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    line.clear();
+                }
+                let (kind, body) = if request.contains("/live") {
+                    ("audio/mpeg", b"music".to_vec())
+                } else {
+                    let mut body = b"#EXTM3U\n#EXTINF:-1,Caf\xe9\n".to_vec();
+                    body.extend(stream.as_bytes());
+                    ("audio/x-mpegurl", body)
+                };
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                socket.write_all(head.as_bytes()).and_then(|()| socket.write_all(&body)).unwrap();
+            }
+        });
+        let mut found = String::new();
+        open_radio(&address).unwrap().reader.read_to_string(&mut found).unwrap();
+        assert_eq!(found, "music");
+        server.join().unwrap();
     }
 }
