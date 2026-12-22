@@ -2,7 +2,7 @@
 
 ## Reporting a problem
 
-Please report security problems privately: use **Report a vulnerability** on the repository's Security tab if it is there, or contact the owner directly. Don't open a public issue. Leave out real server addresses and credentials.
+Please report security problems privately: use **Report a vulnerability** on the repository's Security tab. Don't open a public issue. Leave out real server addresses and credentials.
 
 ## Security controls
 
