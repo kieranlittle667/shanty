@@ -3,7 +3,7 @@
 use symphonia::core::{
     codecs::audio::{AudioDecoder, AudioDecoderOptions},
     errors::Error,
-    formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType, probe::Hint},
+    formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType, probe::Hint, well_known::FORMAT_ID_OGG},
     io::{MediaSourceStream, MediaSourceStreamOptions},
     meta::MetadataOptions,
     units::Time,
@@ -24,9 +24,9 @@ pub struct Decoder {
     format: Box<dyn FormatReader>,
     codec: Box<dyn AudioDecoder>,
     track: u32,
-    /// Carry on into a stream joined to the end of this one. Not for files that can be moved
-    /// about in, where moving would only reach the stream being played.
-    follows_chains: bool,
+    /// Whether this is now in a stream joined to the end of the first, as Ogg allows. A seek would
+    /// count from the start of that one.
+    pub joined: bool,
 }
 
 /// The usual file extension for a content type, to help detection.
@@ -73,8 +73,7 @@ impl Decoder {
             .map_err(|_| "this audio format isn't recognised".to_owned())?;
         control.set_seekable();
         let (codec, track) = codec_for(format.as_ref())?;
-        let follows_chains = !control.is_seekable();
-        Ok(Self { format, codec, track, follows_chains })
+        Ok(Self { format, codec, track, joined: false })
     }
 
     /// The next block, or `None` at the end.
@@ -86,8 +85,9 @@ impl Decoder {
                 Ok(None) => return Ok(None),
                 Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
                 // The next of several streams joined end to end, as Ogg radio does for each song.
-                Err(Error::ResetRequired) if self.follows_chains => {
+                Err(Error::ResetRequired) => {
                     (self.codec, self.track) = codec_for(self.format.as_ref())?;
+                    self.joined = true;
                     continue;
                 }
                 Err(_) => return Err("the audio stream broke off".to_owned()),
@@ -114,12 +114,19 @@ impl Decoder {
         }
     }
 
-    /// Jumps to `milliseconds` from the start.
-    pub fn seek(&mut self, milliseconds: u64) -> Result<(), String> {
+    /// Jumps to `milliseconds` from the start. `false` means a new decoder is needed. An Ogg file
+    /// can only be sought if all of it had arrived when it was opened, and then only within the
+    /// first of any streams joined end to end. Anywhere else is reached by decoding up to it.
+    pub fn seek(&mut self, milliseconds: u64) -> Result<bool, String> {
         let to = SeekTo::Time { time: Time::from_millis_u64(milliseconds), track_id: Some(self.track) };
-        self.format.seek(SeekMode::Accurate, to).map_err(|_| "couldn't move to that point".to_owned())?;
-        self.codec.reset();
-        Ok(())
+        match self.format.seek(SeekMode::Accurate, to) {
+            Ok(_) => {
+                self.codec.reset();
+                Ok(true)
+            }
+            Err(_) if self.format.format_info().format == FORMAT_ID_OGG => Ok(false),
+            Err(_) => Err("couldn't move to that point".to_owned()),
+        }
     }
 }
 
@@ -165,6 +172,38 @@ mod tests {
         }
         assert_eq!(seconds.keys().copied().collect::<Vec<_>>(), [22_050, 32_000]);
         assert!(seconds.values().all(|s| (0.15..0.25).contains(s)), "{seconds:?}");
+    }
+
+    /// The same in a file, whose length is known.
+    #[test]
+    fn a_file_of_joined_ogg_streams_plays_to_the_end() {
+        let file = include_bytes!("../../tests/data/chained.ogg").to_vec();
+        let length = file.len() as u64;
+        let (buffer, control) = buffer::start(Box::new(Cursor::new(file)), Some(length), false);
+        let mut decoder = Decoder::open(buffer, &control, "audio/ogg").unwrap();
+        let mut rates = Vec::new();
+        while let Some(block) = decoder.next_block().unwrap() {
+            rates.push(block.rate);
+        }
+        rates.dedup();
+        assert_eq!(rates, [22_050, 32_000]);
+    }
+
+    #[test]
+    fn an_ogg_file_is_sought_once_it_has_all_arrived() {
+        let file = include_bytes!("../../tests/data/chained.ogg").to_vec();
+        let length = file.len() as u64;
+        let (buffer, control) = buffer::start(Box::new(Cursor::new(file)), Some(length), false);
+        // Opened while it may still have been downloading.
+        let mut decoder = Decoder::open(buffer, &control, "audio/ogg").unwrap();
+        assert_eq!(decoder.seek(100), Ok(false));
+        while !control.complete() {
+            std::thread::yield_now();
+        }
+        decoder = Decoder::open(control.reread(), &control, "audio/ogg").unwrap();
+        assert_eq!(decoder.seek(100), Ok(true));
+        // Past the end of the first stream.
+        assert_eq!(decoder.seek(300), Ok(false));
     }
 
     #[test]
