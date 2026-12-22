@@ -3,6 +3,9 @@ name: Release
 # Builds, signs, notarises and publishes the version in Cargo.toml, with the notes in
 # docs/release-notes/<version>.md. Run it from main. Only the build needs Apple silicon, which
 # GitHub is often short of, so signing, notarising and checking run on Intel Macs.
+#
+# The Mac's own Bash, 3.2, ignores a [[ ]] or (( )) that fails on its own, even with set -e, so
+# each one needs || and an exit.
 on:
   workflow_dispatch:
 
@@ -94,7 +97,9 @@ jobs:
           umask 077
           : "${P12_BASE64:?Set the macos-signing certificate secret}"
           : "${P12_PASSWORD:?Set the macos-signing certificate password}"
-          [[ $APPLE_TEAM_ID == 2C88QC6Q3G && $MACOS_SIGN_IDENTITY =~ ^[A-F0-9]{40}$ ]]
+          [[ $APPLE_TEAM_ID == 2C88QC6Q3G ]] || { echo "APPLE_TEAM_ID isn't the expected team." >&2; exit 1; }
+          [[ $MACOS_SIGN_IDENTITY =~ ^[A-F0-9]{40}$ ]] ||
+            { echo "DEVELOPER_ID_SHA1 isn't an uppercase SHA-1 fingerprint." >&2; exit 1; }
           work=$(mktemp -d "$RUNNER_TEMP/keychain.XXXXXXXX")
           keychain="$work/signing.keychain-db"
           cleanup() {
@@ -167,7 +172,8 @@ jobs:
       - name: Verify the reviewed file
         run: |
           cd "$RUNNER_TEMP/review"
-          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ && -f "$FILE" && ! -L "$FILE" ]]
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] || { echo "The signing job didn't give a SHA-256 digest." >&2; exit 1; }
+          [[ -f "$FILE" && ! -L "$FILE" ]] || { echo "$FILE is missing or isn't a regular file." >&2; exit 1; }
           printf '%s  %s\n' "$EXPECTED" "$FILE" | shasum -a 256 -c -
       - name: Submit the signed image to Apple
         shell: bash
@@ -178,12 +184,12 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/review"
-          [[ $APPLE_TEAM_ID == 2C88QC6Q3G ]]
+          [[ $APPLE_TEAM_ID == 2C88QC6Q3G ]] || { echo "APPLE_TEAM_ID isn't the expected team." >&2; exit 1; }
           auth=(--apple-id "${NOTARY_APPLE_ID:?}" --team-id "$APPLE_TEAM_ID" --password "${NOTARY_APP_PASSWORD:?}")
           unset NOTARY_APPLE_ID NOTARY_APP_PASSWORD
           xcrun notarytool submit "$FILE" "${auth[@]}" --no-wait --output-format json > submission.json
           id=$(plutil -extract id raw submission.json)
-          [[ $id =~ ^[a-fA-F0-9-]{36}$ ]]
+          [[ $id =~ ^[a-fA-F0-9-]{36}$ ]] || { echo "Apple didn't give a valid submission ID." >&2; exit 1; }
           echo "Apple submission $id" | tee -a "$GITHUB_STEP_SUMMARY"
           xcrun notarytool wait "$id" "${auth[@]}" --timeout 3h --output-format json > result.json
           xcrun notarytool log "$id" "${auth[@]}" > report.json
@@ -218,7 +224,8 @@ jobs:
           trap 'hdiutil detach "$mountpoint"' EXIT
           app="$mountpoint/Shanty.app"
           codesign --verify --deep --strict -R="$requirement and identifier \"org.shanty.player\"" "$app"
-          [[ $(lipo -archs "$app/Contents/MacOS/Shanty") == arm64 ]]
+          [[ $(lipo -archs "$app/Contents/MacOS/Shanty") == arm64 ]] ||
+            { echo "Shanty.app isn't built for Apple silicon only." >&2; exit 1; }
           spctl --assess --type execute --verbose=2 "$app"
           cd "$RUNNER_TEMP/final"
           echo "### Final download for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

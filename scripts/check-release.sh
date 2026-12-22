@@ -20,7 +20,7 @@ actual=(*)
 for file in "${expected[@]}"; do
     [[ -f $file && -s $file && ! -L $file ]] || { echo "Missing or invalid $file." >&2; exit 1; }
 done
-[[ $DEVELOPER_ID_SHA256 =~ ^[a-f0-9]{64}$ ]]
+[[ $DEVELOPER_ID_SHA256 =~ ^[a-f0-9]{64}$ ]] || { echo 'Expected a lowercase SHA-256 digest.' >&2; exit 1; }
 printf '%s  shanty-macos-arm64.dmg\n' "$DEVELOPER_ID_SHA256" | sha256sum -c -
 if [[ $1 == signed ]]; then
     for file in "${packages[@]}"; do
