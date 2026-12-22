@@ -23,7 +23,7 @@ use shanty_upnp::{
 };
 
 fn sign_in(dir: &Path) -> Arc<Subsonic> {
-    let settings = Settings::load(dir);
+    let settings = Settings::load(dir).expect("the settings");
     let server = settings.active().expect("a server in the settings").clone();
     let secret = secrets::load(&server.id).expect("the keychain").expect("a saved password");
     let url = ServerUrl::parse(&server.url, server.allow_insecure).expect("the server address");

@@ -55,15 +55,21 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let settings = Settings::load(&dir);
+    let (settings, unread) = match Settings::load(&dir) {
+        Ok(settings) => (settings, None),
+        Err(unread) => (Settings::default(), Some(unread)),
+    };
     #[cfg(target_os = "macos")]
     let airfoil_dir = dir.clone();
     let _log = Logkeeper::new(&dir, "shanty")
         .with_crates(["shanty", "shanty_core", "shanty_api", "shanty_upnp"])
         .init(prefs::log_level(&settings.log_level));
+    if let Some(unread) = &unread {
+        tracing::error!(why = unread.why, "couldn't read the settings");
+    }
 
     let started = wxdragon::main(move |_| {
-        let window = app::App::open(settings, dir);
+        let window = app::App::open(settings, unread, dir);
         #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut media = media::Media::new(window.frame.get_handle().cast());
         #[cfg(target_os = "macos")]
@@ -90,7 +96,10 @@ fn main() {
                 });
             });
         }
-        if window.state.borrow().settings.servers.is_empty() {
+        if window.state.borrow().unread.is_some() {
+            // Once the window is up, so that it is read out.
+            post_to_ui(|| app::with_app(|app| app.explain_unread()));
+        } else if window.state.borrow().settings.servers.is_empty() {
             window.say(&format!("Welcome to Shanty. Press {} Shift N to add your server.", app::COMMAND));
         } else {
             window.connect();
