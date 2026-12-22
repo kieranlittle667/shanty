@@ -987,9 +987,28 @@ fn parse_envelope(data: &[u8]) -> Result<Value> {
 
 /// The file name in a `Content-Disposition` header. The caller must still treat it as untrusted.
 fn disposition_file_name(value: &str) -> Option<String> {
-    value.split(';').map(str::trim).find_map(|part| {
-        let name = part.strip_prefix("filename=")?.trim_matches('"');
-        (!name.is_empty()).then(|| name.to_owned())
+    // A quoted name can hold the `;` that otherwise ends a part, and `\` before a quote.
+    let (mut parts, mut quoted, mut escaped) = (vec![String::new()], false, false);
+    for c in value.chars() {
+        if c == ';' && !quoted {
+            parts.push(String::new());
+            continue;
+        }
+        if c == '"' && !escaped {
+            quoted = !quoted;
+            continue;
+        }
+        if quoted && c == '\\' && !escaped {
+            escaped = true;
+            continue;
+        }
+        escaped = false;
+        parts.last_mut()?.push(c);
+    }
+    parts.iter().find_map(|part| {
+        let (key, name) = part.split_once('=')?;
+        let name = name.trim();
+        (key.trim().eq_ignore_ascii_case("filename") && !name.is_empty()).then(|| name.to_owned())
     })
 }
 
@@ -1005,6 +1024,17 @@ mod tests {
             br#"{"subsonic-response":{"status":"failed","error":{"code":70,"message":"data\u0007 not found"}}}"#;
         assert_eq!(parse_envelope(other), Err(Error::Api { code: 70, message: "data not found".into() }));
         assert!(parse_envelope(b"<html>").is_err());
+    }
+
+    #[test]
+    fn download_names_are_read_from_the_header() {
+        let name = |value: &str| disposition_file_name(value);
+        assert_eq!(name("attachment; filename=\"a.mp3\"").as_deref(), Some("a.mp3"));
+        assert_eq!(name("attachment; filename=a.mp3; size=3").as_deref(), Some("a.mp3"));
+        assert_eq!(name("attachment; filename=\"One; Two.mp3\"").as_deref(), Some("One; Two.mp3"));
+        assert_eq!(name("attachment; Filename=\"Say \\\"Hi\\\".mp3\"").as_deref(), Some("Say \"Hi\".mp3"));
+        assert_eq!(name("attachment; filename=\"\""), None);
+        assert_eq!(name("inline"), None);
     }
 
     #[test]

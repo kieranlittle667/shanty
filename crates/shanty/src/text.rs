@@ -38,15 +38,26 @@ pub fn count(number: i64, one: &str, many: &str) -> String {
 /// HTML from outside services, as plain text. Nothing in it is ever rendered or followed.
 pub fn strip_html(html: &str) -> String {
     let mut out = String::new();
-    let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' if in_tag => in_tag = false,
-            c if !in_tag => out.push(c),
-            _ => {}
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        // Plain text, such as lyrics, can hold a `<` that starts no tag.
+        let tag = from[1..].starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'));
+        match from.find('>').filter(|_| tag) {
+            Some(end) => {
+                if from[1..end].get(..2).is_some_and(|name| name.eq_ignore_ascii_case("br")) {
+                    out.push('\n');
+                }
+                rest = &from[end + 1..];
+            }
+            None => {
+                out.push('<');
+                rest = &from[1..];
+            }
         }
     }
+    out.push_str(rest);
     for (entity, plain) in
         [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&nbsp;", " "), ("&amp;", "&")]
     {
@@ -156,6 +167,8 @@ mod tests {
     #[test]
     fn html_is_reduced_to_text() {
         assert_eq!(strip_html("A <a href=\"x\">link</a> &amp; <script>b</script>"), "A link & b");
+        assert_eq!(strip_html("one<br>two<BR />three"), "one\ntwo\nthree");
+        assert_eq!(strip_html("I <3 you\nand 1 < 2 > 0, <b"), "I <3 you\nand 1 < 2 > 0, <b");
         assert_eq!(clean("a\u{202e}b\nc"), "ab c");
     }
 }
