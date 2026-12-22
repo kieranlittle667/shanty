@@ -959,14 +959,30 @@ fn search_params(query: &str, counts: [u32; 3], offsets: [u32; 3], folder: Optio
     p
 }
 
+/// Takes out nulls, which some servers send for what they don't have, so that they count as left out.
+fn drop_nulls(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            fields.retain(|_, field| !field.is_null());
+            fields.values_mut().for_each(drop_nulls);
+        }
+        Value::Array(items) => {
+            items.retain(|item| !item.is_null());
+            items.iter_mut().for_each(drop_nulls);
+        }
+        _ => {}
+    }
+}
+
 /// Unwraps `subsonic-response`, turning a failed one into an error.
 fn parse_envelope(data: &[u8]) -> Result<Value> {
     let mut value: Value = serde_json::from_slice(data)?;
-    let body = value
+    let mut body = value
         .get_mut("subsonic-response")
         .map(Value::take)
         .ok_or_else(|| Error::BadResponse("not a Subsonic server".into()))?;
     if body.get("status").and_then(Value::as_str) == Some("ok") {
+        drop_nulls(&mut body);
         return Ok(body);
     }
     let code = body["error"]["code"].as_i64().unwrap_or(0);
@@ -996,6 +1012,23 @@ fn disposition_file_name(value: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::Song;
+
+    /// One null used to lose the whole list.
+    #[test]
+    fn nulls_count_as_left_out() {
+        let answer = br#"{"subsonic-response": {"status": "ok", "randomSongs": {"song": [
+            {"id": "1", "title": "One", "album": null, "isDir": null, "genres": null, "duration": null,
+             "artists": [null, {"id": null, "name": "Sam"}]},
+            null,
+            {"id": "2", "title": null}
+        ]}}}"#;
+        let mut body = parse_envelope(answer).unwrap();
+        let songs: Vec<Song> = serde_json::from_value(body["randomSongs"]["song"].take()).unwrap();
+        assert_eq!(songs.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["1", "2"]);
+        assert_eq!((songs[0].title.as_str(), songs[0].artists[0].name.as_str()), ("One", "Sam"));
+        assert!(songs[0].album.is_empty() && songs[0].duration.is_none() && songs[1].title.is_empty());
+    }
 
     #[test]
     fn failed_envelopes_become_errors() {

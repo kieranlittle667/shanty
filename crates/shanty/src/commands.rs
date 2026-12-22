@@ -382,6 +382,16 @@ fn open(app: &Rc<App>, item: &Item) {
     }
 }
 
+/// Whether a row is a podcast episode the server doesn't have, so it can't be played. If so, says
+/// what to do about it.
+fn not_downloaded(app: &App, item: &Item) -> bool {
+    let missing = matches!(item, Item::Episode(episode) if !episode.is_downloaded());
+    if missing {
+        app.alert("The server hasn't downloaded this episode yet. Choose Download in the Item menu to fetch it first.");
+    }
+    missing
+}
+
 fn play_now(app: &Rc<App>, item: &Item) {
     match item {
         Item::Radio(station) => {
@@ -435,10 +445,7 @@ fn play_now(app: &Rc<App>, item: &Item) {
             start_playing(app, songs, Some(start));
         }
         Item::Episode(episode) => {
-            if episode.stream_id.is_empty() {
-                app.alert(
-                    "The server hasn't downloaded this episode yet. Choose Download in the Item menu to fetch it first.",
-                );
+            if not_downloaded(app, item) {
                 return;
             }
             start_playing(app, vec![episode.clone()], Some(0));
@@ -523,6 +530,9 @@ fn start_playing(app: &Rc<App>, songs: Vec<Song>, start: Option<usize>) {
 }
 
 fn enqueue(app: &Rc<App>, item: &Item, next: bool) {
+    if not_downloaded(app, item) {
+        return;
+    }
     let Some(api) = app.api() else { return };
     let item = item.clone();
     let library = app.library();
@@ -550,6 +560,9 @@ fn enqueue(app: &Rc<App>, item: &Item, next: bool) {
 
 /// Spreads some of a playlist, or anything else with songs, through the queue's waiting songs.
 fn mix_into_queue(app: &Rc<App>, item: &Item) {
+    if not_downloaded(app, item) {
+        return;
+    }
     let Some(api) = app.api() else { return };
     let Some(answers) =
         form(&app.frame, "Mix into the queue", vec![text("&Songs to mix in (0 for all of them)", "10")])
@@ -1181,7 +1194,7 @@ fn download(app: &Rc<App>, item: &Item) {
     };
     // An episode the server doesn't have yet is fetched by the server first.
     if let Item::Episode(e) = item
-        && e.stream_id.is_empty()
+        && !e.is_downloaded()
     {
         let id = e.id.clone();
         change(app, "Asking the server to fetch the episode", "The server is fetching the episode", move || {
