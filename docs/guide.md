@@ -16,6 +16,7 @@ Shanty is an accessible music player for Navidrome and other Subsonic and OpenSu
 - [Downloads and shares](#downloads-and-shares)
 - [Internet radio, podcasts and jukebox](#internet-radio-podcasts-and-jukebox)
 - [Server administration](#server-administration)
+- [Controlling Shanty from outside](#controlling-shanty-from-outside)
 - [Settings](#settings)
 - [Global shortcuts](#global-shortcuts)
 - [macOS notes](#macos-notes)
@@ -62,7 +63,7 @@ The main window contains:
 1. **Sections**: Queue, History, Artists, Albums, Playlists, Songs, Genres, Starred, Folders, Internet radio, Podcasts, Bookmarks, Shares, Now playing and Jukebox. Administrators also get Administration.
 2. **The list**: whatever is open in the chosen section.
 3. **Now playing**: the song, artist, album, and the shuffle, repeat and volume settings, one per line.
-4. **Previous song**, **Play** and **Next song** buttons.
+4. **Previous song**, **Play** and **Next song** buttons, and the **Volume** slider.
 
 The window title shows the current song, and messages also appear in the status bar. The status bar also gives the playing song's format, such as "FLAC, 44.1 kHz, 16-bit, stereo, 920 kbps", and says when the server is converting it. With NVDA, press NVDA+End to hear the status bar. Internet radio shows no format.
 
@@ -234,7 +235,7 @@ The Item menu and context menu provide actions for the selected item. Depending 
 
 Press Ctrl+Shift+D to download the selected item. Downloads go to the Shanty folder in your Downloads folder unless changed in Settings. Existing files are not overwritten. Non-audio and non-video files receive a .download extension. Use File > Cancel downloads to cancel.
 
-Press Ctrl+Shift+S to share an item and copy its link. Anyone with the link can listen without signing in; set an expiry date if required. In Shares, select a share and press Ctrl+Shift+C to copy its link.
+Press Ctrl+Shift+S to share an item and copy its link. Anyone with the link can listen without signing in. To have it stop working, enter a number of days under **Expires after this many days**. In Shares, select a share and press Ctrl+Shift+C to copy its link.
 
 ## Internet radio, podcasts and jukebox
 

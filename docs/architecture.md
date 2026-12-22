@@ -1,19 +1,22 @@
 # Shanty architecture
 
-Shanty is a Rust workspace split into four crates.
+Shanty is a Rust workspace split into five crates.
 
 ## Workspace
 
 - [shanty](../crates/shanty): the desktop application and its wxDragon interface.
 - [shanty-api](../crates/shanty-api): the Subsonic/OpenSubsonic and Navidrome clients, URL validation, HTTP transport and API models.
 - [shanty-core](../crates/shanty-core): audio playback, decoding and buffering, queue management, settings, credentials and file handling.
+- [shanty-upnp](../crates/shanty-upnp): finding and controlling UPnP and DLNA players, and serving songs to them.
 - [xtask](../crates/xtask): release packaging and third-party licence notices.
 
 ## Finding your way around the application
 
 Within `crates/shanty/src`:
 
+- `main.rs`: start-up, logging and command line options.
 - `app.rs`: application state and main window.
+- `mac_list.rs`: the main list on macOS.
 - `actions.rs`: central list of menu commands, labels and default keyboard shortcuts.
 - `views.rs`, `items.rs`: browsing and representing server items.
 - `commands.rs`, `admin.rs`: commands and server administration.
@@ -21,7 +24,8 @@ Within `crates/shanty/src`:
 - `servers.rs`, `prefs.rs`: server profiles and user preferences.
 - `dialogs.rs`, `text.rs`: dialogs and handling text for display.
 - `tasks.rs`: background work.
-- `update.rs`: application updates.
+- `airfoil.rs`: what Airfoil on a Mac shows and controls.
+- `update.rs`, `mac_update.rs`: application updates.
 - `help.rs`: user guide, credits, settings folder and About dialog.
 
 ## Documentation in the app
