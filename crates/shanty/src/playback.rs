@@ -4,7 +4,7 @@ use std::{
     path::Path,
     sync::Arc,
     thread,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use shanty_api::{
@@ -28,6 +28,8 @@ const PLAYABLE: [&str; 12] = ["mp3", "flac", "ogg", "oga", "m4a", "m4b", "mp4", 
 const FALLBACK_BIT_RATE: u32 = 320;
 /// A song counts as listened to after half of it, or this long.
 const SCROBBLE_AFTER_MS: u64 = 4 * 60 * 1000;
+/// How long the engine may take to say it has moved, after a seek.
+const SEEK_SETTLES: Duration = Duration::from_secs(3);
 
 /// Something the window should react to.
 pub enum Notice {
@@ -69,6 +71,30 @@ struct Loaded {
     converted: bool,
     /// The bit rate asked for, when the server is converting to MP3.
     converted_to: Option<u32>,
+    /// Whether it has been announced and the server told.
+    started: bool,
+}
+
+/// A seek the engine may not have carried out yet.
+#[derive(Clone, Copy)]
+struct Sought {
+    from: u64,
+    to: u64,
+    at: Instant,
+}
+
+impl Sought {
+    /// Where the song is, given where the engine says it is `elapsed` after the seek.
+    fn position(self, reported: u64, elapsed: Duration) -> u64 {
+        if elapsed > SEEK_SETTLES {
+            return reported;
+        }
+        // The old and the new place both move on as the song plays, so the nearer one is meant.
+        let passed = u64::try_from(elapsed.as_millis()).unwrap_or(0);
+        let middle = u64::midpoint(self.from, self.to) + passed;
+        let moved = if self.to < self.from { reported <= middle } else { reported >= middle };
+        if moved { reported } else { self.to }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +115,11 @@ pub struct Player {
     api: Option<Arc<Subsonic>>,
     current: Option<Loaded>,
     next: Option<Loaded>,
+    /// What was readied to follow and then given up. The engine may already have moved on to it.
+    dropped: Option<Loaded>,
+    sought: Option<Sought>,
+    /// Where the current song had got to when last asked, to carry on from if it fails.
+    heard_ms: u64,
     tokens: u64,
     pub volume: u8,
     pub muted: bool,
@@ -209,8 +240,12 @@ fn stream_options(song: &Song, max_bit_rate: u32, force_convert: bool) -> Stream
 
 impl Player {
     pub fn new(settings: &Settings) -> Self {
+        Self::on(local_engine(settings), settings)
+    }
+
+    fn on(engine: Box<dyn Playback>, settings: &Settings) -> Self {
         Self {
-            engine: local_engine(settings),
+            engine,
             target: None,
             local_volume: settings.volume,
             queue: Queue::default(),
@@ -218,6 +253,9 @@ impl Player {
             api: None,
             current: None,
             next: None,
+            dropped: None,
+            sought: None,
+            heard_ms: 0,
             tokens: 0,
             volume: settings.volume,
             muted: false,
@@ -286,21 +324,42 @@ impl Player {
 
     fn switch(&mut self, engine: Box<dyn Playback>, target: Option<String>, settings: &Settings) {
         let resume = self.current.as_ref().map(|c| (c.key, c.what.clone(), self.position_ms(), self.state()));
+        let scrobbled = self.scrobbled;
         self.report("stopped");
         self.engine.stop();
-        self.current = None;
-        self.next = None;
+        self.forget_loads();
         self.engine = engine;
         self.target = target;
-        match resume {
-            Some((Some(key), _, position, state)) => {
+        let Some((key, what, position, state)) = resume else {
+            return;
+        };
+        match (key, what) {
+            (Some(key), _) => {
                 self.play_entry(key, settings, position);
-                if state == State::Paused {
-                    self.engine.set_paused(true);
-                }
+                // It is still the same listen.
+                self.scrobbled = scrobbled;
             }
-            Some((None, Playing::Radio(station), ..)) => self.play_radio(station),
-            _ => {}
+            (None, Playing::Radio(station)) => self.play_radio(station),
+            (None, Playing::Song(_)) => {}
+        }
+        if state == State::Paused {
+            self.engine.set_paused(true);
+        }
+    }
+
+    /// Forgets everything the engine had, which has been stopped.
+    fn forget_loads(&mut self) {
+        self.current = None;
+        self.next = None;
+        self.dropped = None;
+        self.sought = None;
+    }
+
+    /// Gives up what was readied to follow.
+    fn drop_next(&mut self) {
+        self.engine.drop_preload();
+        if let Some(next) = self.next.take() {
+            self.dropped = Some(next);
         }
     }
 
@@ -309,7 +368,17 @@ impl Player {
     }
 
     pub fn position_ms(&self) -> u64 {
-        self.engine.status().position_ms
+        let reported = self.engine.status().position_ms;
+        self.sought.map_or(reported, |s| s.position(reported, s.at.elapsed()))
+    }
+
+    /// Where to carry on in the queue's current song, whether or not it is playing.
+    pub fn place_ms(&self) -> u64 {
+        if self.current_song().is_some() {
+            return self.position_ms();
+        }
+        let current = self.queue.current().map(|e| e.key);
+        self.resume_at.filter(|(key, _)| Some(*key) == current).map_or(0, |(_, ms)| ms)
     }
 
     pub fn playing(&self) -> Option<&Playing> {
@@ -376,7 +445,8 @@ impl Player {
                 suffix: song.suffix.clone(),
             },
         };
-        let loaded = Loaded { token, key: Some(key), what: Playing::Song(song.clone()), converted, converted_to };
+        let what = Playing::Song(song.clone());
+        let loaded = Loaded { token, key: Some(key), what, converted, converted_to, started: false };
         Some((track, loaded))
     }
 
@@ -405,9 +475,10 @@ impl Player {
         if self.current.as_ref().is_some_and(|c| c.key != loaded.key) {
             self.remember();
         }
+        self.heard_ms = track.start_ms;
         self.engine.load(track);
+        self.forget_loads();
         self.current = Some(loaded);
-        self.next = None;
         self.resume_at = None;
         self.scrobbled = false;
         self.lyrics = None;
@@ -454,7 +525,8 @@ impl Player {
             duration_ms: None,
             about: About::default(),
         };
-        let loaded = Loaded { token, key: None, what: Playing::Radio(station), converted: true, converted_to: None };
+        let what = Playing::Radio(station);
+        let loaded = Loaded { token, key: None, what, converted: true, converted_to: None, started: false };
         // A station isn't part of the queue, but changes to the queue still waiting are kept.
         let unsaved = self.unsaved;
         self.begin(track, loaded);
@@ -504,15 +576,14 @@ impl Player {
         self.report("stopped");
         self.remember();
         self.engine.stop();
-        self.current = None;
-        self.next = None;
+        self.forget_loads();
         self.lyrics = None;
     }
 
     pub fn skip(&mut self, forwards: bool, settings: &Settings) -> bool {
         // Going back a few seconds in restarts the song first, as players usually do.
         if !forwards && self.position_ms() > 3000 && self.current_song().is_some() {
-            self.engine.seek(0);
+            self.seek_to(0);
             return true;
         }
         match self.queue.skip(forwards) {
@@ -530,13 +601,13 @@ impl Player {
         };
         let end = song.duration.and_then(|d| u64::try_from(d).ok()).map(|d| d * 1000);
         let position = end.map_or(position_ms, |end| position_ms.min(end.saturating_sub(500)));
+        self.sought = Some(Sought { from: self.position_ms(), to: position, at: Instant::now() });
         self.engine.seek(position);
         if let Some(lyrics) = &mut self.lyrics {
             lyrics.2 = usize::MAX;
         }
         // The engine may have dropped what it had ready.
-        self.engine.drop_preload();
-        self.next = None;
+        self.drop_next();
         self.unsaved = true;
     }
 
@@ -567,8 +638,7 @@ impl Player {
 
     /// The queue changed, so what was readied to follow may be wrong now.
     pub fn queue_changed(&mut self) {
-        self.engine.drop_preload();
-        self.next = None;
+        self.drop_next();
         self.unsaved = true;
         if self.current.as_ref().and_then(|c| c.key).is_some_and(|k| self.queue.index_of(k).is_none()) {
             self.stop();
@@ -579,7 +649,7 @@ impl Player {
     pub fn change_song(&mut self, id: &str, change: impl Fn(&mut Song)) {
         self.queue.change_song(id, &change);
         self.history.change_song(id, &change);
-        for loaded in self.current.iter_mut().chain(&mut self.next) {
+        for loaded in self.current.iter_mut().chain(&mut self.next).chain(&mut self.dropped) {
             if let Playing::Song(song) = &mut loaded.what
                 && song.id == id
             {
@@ -618,26 +688,19 @@ impl Player {
             self.last_state = status.state;
             notices.push(Notice::State);
         }
-        // The engine moved on to what was readied.
-        if self.next.as_ref().is_some_and(|n| Some(n.token) == status.token) {
-            // Repeating one song isn't playing something new.
-            if self.current.as_ref().map(|c| c.key) != self.next.as_ref().map(|n| n.key) {
-                self.remember();
-            }
-            if let Some(Loaded { token, what: Playing::Song(song), .. }) = &self.current {
-                self.faded = Some((*token, loudness_key(song)));
-            }
-            self.current = self.next.take();
-            if let Some(key) = self.current.as_ref().and_then(|c| c.key) {
-                self.queue.select(key);
-            }
-            self.scrobbled = false;
-            self.lyrics = None;
-            self.unsaved = true;
-            self.started(settings, &mut notices);
+        if let Some(token) = status.token {
+            self.follow(token, settings, &mut notices);
         }
-        if status.state == State::Playing {
-            self.progress(status.position_ms, settings, &mut notices);
+        let position = self.position_ms();
+        // It may have gone on to something else just now.
+        if self.current.as_ref().map(|c| c.token) == status.token {
+            // Until it is heard, a player on the network doesn't say where it will start.
+            if matches!(status.state, State::Playing | State::Paused) {
+                self.heard_ms = position;
+            }
+            if status.state == State::Playing {
+                self.progress(position, settings, &mut notices);
+            }
         }
         if let Sleep::At(when) = self.sleep
             && Instant::now() >= when
@@ -649,7 +712,47 @@ impl Player {
         notices
     }
 
+    /// Catches up with an engine that has moved on by itself to what was readied.
+    fn follow(&mut self, token: u64, settings: &Settings, notices: &mut Vec<Notice>) {
+        let is = |loaded: &Option<Loaded>| loaded.as_ref().is_some_and(|l| l.token == token);
+        let next = if is(&self.next) {
+            self.next.take()
+        } else if is(&self.dropped) {
+            // It moved on just before being told not to.
+            let dropped = self.dropped.take();
+            let wanted =
+                self.sleep != Sleep::EndOfSong && dropped.as_ref().and_then(|d| d.key) == self.queue.upcoming();
+            if !wanted {
+                return self.ended(settings, notices);
+            }
+            dropped
+        } else {
+            return;
+        };
+        // Repeating one song isn't playing something new.
+        if self.current.as_ref().map(|c| c.key) != next.as_ref().map(|n| n.key) {
+            self.remember();
+        }
+        if let Some(Loaded { token, what: Playing::Song(song), .. }) = &self.current {
+            self.faded = Some((*token, loudness_key(song)));
+        }
+        self.current = next;
+        self.sought = None;
+        if let Some(key) = self.current.as_ref().and_then(|c| c.key) {
+            self.queue.select(key);
+        }
+        self.heard_ms = 0;
+        self.scrobbled = false;
+        self.lyrics = None;
+        self.unsaved = true;
+        self.started(settings, notices);
+    }
+
+    /// Announces the current song and tells the server, once.
     fn started(&mut self, settings: &Settings, notices: &mut Vec<Notice>) {
+        if self.current.as_mut().is_none_or(|c| std::mem::replace(&mut c.started, true)) {
+            return;
+        }
         self.failures = 0;
         if let (Some(api), Some(song)) = (&self.api, self.current_song())
             && settings.scrobble
@@ -667,7 +770,8 @@ impl Player {
             return;
         };
         let length = song.duration.and_then(|d| u64::try_from(d).ok()).unwrap_or(0) * 1000;
-        if !self.scrobbled && position >= SCROBBLE_AFTER_MS.min(length / 2).max(1000) {
+        let enough = if length > 0 { SCROBBLE_AFTER_MS.min(length / 2).max(1000) } else { SCROBBLE_AFTER_MS };
+        if !self.scrobbled && position >= enough {
             self.scrobbled = true;
             if let (Some(api), true) = (&self.api, settings.scrobble) {
                 let id = song.id.clone();
@@ -712,42 +816,16 @@ impl Player {
         let is_current = |token: u64, current: &Option<Loaded>| current.as_ref().is_some_and(|c| c.token == token);
         match event {
             Event::Started(token) if is_current(token, &self.current) => self.started(settings, notices),
-            Event::Ended(token) if is_current(token, &self.current) => {
-                self.report("stopped");
-                if self.sleep == Sleep::EndOfSong {
-                    self.sleep = Sleep::Off;
-                    // Line up the following song, ready for the user to carry on.
-                    self.queue.skip(true);
-                    self.remember();
-                    self.engine.stop();
-                    self.current = None;
-                    notices.push(Notice::Message("Sleep timer: stopped after the song.".into()));
-                    notices.push(Notice::Queue);
-                    return;
-                }
-                let radio = self.current.as_ref().is_some_and(|c| c.key.is_none());
-                match (!radio).then(|| self.queue.upcoming()).flatten() {
-                    Some(key) => self.play_entry(key, settings, 0),
-                    None => {
-                        self.remember();
-                        self.engine.stop();
-                        self.current = None;
-                        self.unsaved = true;
-                        notices.push(Notice::Message(if radio {
-                            "The station ended.".into()
-                        } else {
-                            "End of the queue.".into()
-                        }));
-                    }
-                }
-                notices.push(Notice::Queue);
-            }
+            Event::Ended(token) if is_current(token, &self.current) => self.ended(settings, notices),
             Event::Failed(token, why) => {
                 // The engine only reports a song it has reached, so a failure of the one readied
                 // means it has already moved on to it.
-                if self.next.as_ref().is_some_and(|n| n.token == token) {
+                if [&self.next, &self.dropped].into_iter().flatten().any(|n| n.token == token) {
                     self.remember();
-                    self.current = self.next.take();
+                    self.current = self.next.take().filter(|n| n.token == token).or_else(|| self.dropped.take());
+                    self.heard_ms = 0;
+                    self.scrobbled = false;
+                    self.lyrics = None;
                     if let Some(key) = self.current.as_ref().and_then(|c| c.key) {
                         self.queue.select(key);
                     }
@@ -757,18 +835,20 @@ impl Player {
                 }
             }
             Event::NoResponse(token) if is_current(token, &self.current) => {
-                self.engine.stop();
                 let player = self.target.as_deref().unwrap_or("The player");
                 let title = self.current.as_ref().map(|c| c.what.title()).unwrap_or_default();
                 notices.push(Notice::Error(format!("{player} didn't respond. Press Play to try {title} again.")));
-                // The queue stays where it is. A station is kept, as Play takes it from here.
-                if self.current.as_ref().is_some_and(|c| c.key.is_some()) {
-                    self.current = None;
-                }
+                self.wait_to_retry();
+                notices.push(Notice::Queue);
+            }
+            Event::NoOutput(token, why) if is_current(token, &self.current) => {
+                let title = self.current.as_ref().map(|c| c.what.title()).unwrap_or_default();
+                notices.push(Notice::Error(format!("Couldn't play {title}: {why}. Press Play to try again.")));
+                self.wait_to_retry();
                 notices.push(Notice::Queue);
             }
             Event::Measured(token, loudness) => {
-                let held = [&self.current, &self.next].into_iter().flatten().find(|l| l.token == token);
+                let held = [&self.current, &self.next, &self.dropped].into_iter().flatten().find(|l| l.token == token);
                 let key = match held {
                     Some(Loaded { what: Playing::Song(song), .. }) => Some(loudness_key(song)),
                     _ => self.faded.as_ref().filter(|(t, _)| *t == token).map(|(_, key)| key.clone()),
@@ -784,7 +864,50 @@ impl Player {
                     None => "The sound device changed, so playback is paused.".into(),
                 }));
             }
-            Event::Started(_) | Event::Ended(_) | Event::NoResponse(_) => {}
+            Event::Started(_) | Event::Ended(_) | Event::NoResponse(_) | Event::NoOutput(..) => {}
+        }
+    }
+
+    /// Goes on from a song that played to its end.
+    fn ended(&mut self, settings: &Settings, notices: &mut Vec<Notice>) {
+        self.report("stopped");
+        if self.sleep == Sleep::EndOfSong {
+            self.sleep = Sleep::Off;
+            // Line up the following song, ready for the user to carry on.
+            self.queue.skip(true);
+            self.remember();
+            self.engine.stop();
+            self.forget_loads();
+            notices.push(Notice::Message("Sleep timer: stopped after the song.".into()));
+            notices.push(Notice::Queue);
+            return;
+        }
+        let radio = self.current.as_ref().is_some_and(|c| c.key.is_none());
+        match (!radio).then(|| self.queue.upcoming()).flatten() {
+            Some(key) => self.play_entry(key, settings, 0),
+            None => {
+                self.remember();
+                self.engine.stop();
+                self.forget_loads();
+                self.unsaved = true;
+                notices.push(Notice::Message(if radio {
+                    "The station ended.".into()
+                } else {
+                    "End of the queue.".into()
+                }));
+            }
+        }
+        notices.push(Notice::Queue);
+    }
+
+    /// Stops where it is because nothing can be heard, though the song is fine, so that Play
+    /// carries on from here.
+    fn wait_to_retry(&mut self) {
+        self.engine.stop();
+        // The queue stays where it is. A station is kept, as Play takes it from here.
+        if let Some(key) = self.current.as_ref().and_then(|c| c.key) {
+            self.resume_at = Some((key, self.heard_ms));
+            self.forget_loads();
         }
     }
 
@@ -796,8 +919,13 @@ impl Player {
         // A file that wouldn't play as it is, such as Opus in an Ogg file, gets one try converted.
         if let (Some(key), false, Playing::Song(song)) = (loaded.key, loaded.converted, &loaded.what) {
             let song = song.clone();
-            if let Some((track, retry)) = self.track_for(key, &song, settings, 0, true) {
+            let (scrobbled, lyrics) = (self.scrobbled, self.lyrics.take());
+            if let Some((track, mut retry)) = self.track_for(key, &song, settings, self.heard_ms, true) {
+                retry.started = loaded.started;
                 self.begin(track, retry);
+                // Part of it may have been heard, and this is still the same listen.
+                self.scrobbled = scrobbled;
+                self.lyrics = lyrics;
                 return;
             }
         }
@@ -812,17 +940,270 @@ impl Player {
             return;
         }
         self.engine.stop();
+        self.forget_loads();
         notices.push(Notice::Queue);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
     use super::*;
     use shanty_api::models::ReplayGain;
+    use shanty_core::audio::Status;
 
     fn song(suffix: &str, bit_rate: i64) -> Song {
         Song { suffix: suffix.into(), bit_rate: Some(bit_rate), ..Song::default() }
+    }
+
+    /// What a pretend engine was told, and what it is to say.
+    #[derive(Default)]
+    struct Pretend {
+        loads: Vec<(u64, u64)>,
+        ready: Vec<u64>,
+        paused: bool,
+        status: Status,
+        events: Vec<Event>,
+    }
+
+    #[derive(Clone, Default)]
+    struct FakeEngine(Rc<RefCell<Pretend>>);
+
+    impl Playback for FakeEngine {
+        fn load(&self, track: Track) {
+            let mut pretend = self.0.borrow_mut();
+            pretend.loads.push((track.token, track.start_ms));
+            pretend.paused = false;
+        }
+        fn preload(&self, track: Track) {
+            self.0.borrow_mut().ready.push(track.token);
+        }
+        fn drop_preload(&self) {}
+        fn set_paused(&self, paused: bool) {
+            self.0.borrow_mut().paused = paused;
+        }
+        fn stop(&self) {
+            self.0.borrow_mut().status = Status::default();
+        }
+        fn seek(&self, _position_ms: u64) {}
+        fn set_volume(&self, _volume: u8) {}
+        fn set_crossfade(&self, _ms: u64) {}
+        fn set_device(&self, _name: &str) {}
+        fn status(&self) -> Status {
+            self.0.borrow().status.clone()
+        }
+        fn events(&self) -> Vec<Event> {
+            std::mem::take(&mut self.0.borrow_mut().events)
+        }
+    }
+
+    impl FakeEngine {
+        fn at(&self, state: State, token: u64, position_ms: u64) {
+            self.0.borrow_mut().status = Status { state, token: Some(token), position_ms };
+        }
+
+        fn says(&self, event: Event) {
+            self.0.borrow_mut().events.push(event);
+        }
+
+        /// The last load's token and where it starts.
+        fn loaded(&self) -> (u64, u64) {
+            *self.0.borrow().loads.last().expect("a song was loaded")
+        }
+
+        fn ready(&self) -> u64 {
+            *self.0.borrow().ready.last().expect("a song was readied")
+        }
+    }
+
+    /// A player on a pretend engine, playing the first of three songs of 100 seconds.
+    fn playing() -> (Player, FakeEngine, Settings) {
+        let (engine, settings) = (FakeEngine::default(), Settings { scrobble: false, ..Settings::default() });
+        let mut player = Player::on(Box::new(engine.clone()), &settings);
+        let server = shanty_api::ServerUrl::parse("http://127.0.0.1:9", false).unwrap();
+        let auth = shanty_api::Auth::ApiKey(shanty_api::Zeroizing::new(String::new()));
+        player.api = Some(Arc::new(Subsonic::new(server, auth).unwrap()));
+        let songs = ["a", "b", "c"].map(|id| Song { id: id.into(), duration: Some(100), ..song("flac", 900) });
+        player.play_songs(songs.into(), Some(0), &settings);
+        let (token, _) = engine.loaded();
+        engine.says(Event::Started(token));
+        engine.at(State::Playing, token, 1000);
+        assert_eq!(news(&player.tick(&settings)), 1);
+        (player, engine, settings)
+    }
+
+    /// How many times a new song is announced.
+    fn news(notices: &[Notice]) -> usize {
+        notices.iter().filter(|n| matches!(n, Notice::NowPlaying)).count()
+    }
+
+    fn id(player: &Player) -> &str {
+        player.current_song().map_or("", |s| &s.id)
+    }
+
+    /// Plays on to where the next song has been readied.
+    fn nearly_over(player: &mut Player, engine: &FakeEngine, settings: &Settings) -> u64 {
+        engine.at(State::Playing, engine.loaded().0, 90_000);
+        player.tick(settings);
+        engine.ready()
+    }
+
+    #[test]
+    fn a_song_that_follows_by_itself_is_announced_once() {
+        let (mut player, engine, settings) = playing();
+        let next = nearly_over(&mut player, &engine, &settings);
+        engine.at(State::Playing, next, 10);
+        let mut heard = news(&player.tick(&settings));
+        engine.says(Event::Started(next));
+        heard += news(&player.tick(&settings));
+        assert_eq!((heard, id(&player)), (1, "b"));
+    }
+
+    #[test]
+    fn a_hand_over_during_a_queue_change_is_noticed() {
+        let (mut player, engine, settings) = playing();
+        let next = nearly_over(&mut player, &engine, &settings);
+        engine.at(State::Playing, next, 10);
+        // Something was added to the end before the player had looked.
+        player.queue.add(vec![song("flac", 900)]);
+        player.queue_changed();
+        player.tick(&settings);
+        assert_eq!(id(&player), "b");
+        assert_eq!(player.queue.current().map(|e| e.song.id.as_str()), Some("b"));
+        assert_eq!(engine.0.borrow().loads.len(), 1, "it carries on without starting again");
+    }
+
+    #[test]
+    fn a_hand_over_to_a_song_just_removed_plays_the_one_after() {
+        let (mut player, engine, settings) = playing();
+        let next = nearly_over(&mut player, &engine, &settings);
+        engine.at(State::Playing, next, 10);
+        let removed = player.queue.entries()[1].key;
+        player.queue.remove(removed);
+        player.queue_changed();
+        player.tick(&settings);
+        assert_eq!(id(&player), "c");
+        assert_eq!(engine.0.borrow().loads.len(), 2);
+    }
+
+    #[test]
+    fn the_sleep_timer_holds_even_as_the_song_changes() {
+        let (mut player, engine, settings) = playing();
+        let next = nearly_over(&mut player, &engine, &settings);
+        engine.at(State::Playing, next, 10);
+        player.sleep = Sleep::EndOfSong;
+        player.queue_changed();
+        player.tick(&settings);
+        assert_eq!(player.state(), State::Stopped);
+        assert_eq!(player.queue.current().map(|e| e.song.id.as_str()), Some("b"));
+    }
+
+    #[test]
+    fn a_song_that_breaks_off_is_tried_again_from_the_same_place() {
+        let (mut player, engine, settings) = playing();
+        engine.at(State::Playing, engine.loaded().0, 60_000);
+        player.tick(&settings);
+        assert!(player.scrobbled);
+        engine.0.borrow_mut().status = Status::default();
+        engine.says(Event::Failed(engine.loaded().0, "broke off".into()));
+        let mut heard = news(&player.tick(&settings));
+        assert_eq!(engine.loaded().1, 60_000);
+        assert!(player.scrobbled, "it isn't recorded a second time");
+        engine.says(Event::Started(engine.loaded().0));
+        heard += news(&player.tick(&settings));
+        assert_eq!((heard, id(&player)), (0, "a"));
+    }
+
+    #[test]
+    fn without_a_sound_device_the_queue_keeps_its_place() {
+        let (mut player, engine, settings) = playing();
+        engine.at(State::Playing, engine.loaded().0, 60_000);
+        player.tick(&settings);
+        engine.0.borrow_mut().status = Status::default();
+        engine.says(Event::NoOutput(engine.loaded().0, "no sound output device was found".into()));
+        let notices = player.tick(&settings);
+        assert!(notices.iter().any(|n| matches!(n, Notice::Error(why) if why.contains("no sound output device"))));
+        assert_eq!(engine.0.borrow().loads.len(), 1, "it isn't tried again or skipped");
+        assert_eq!(player.place_ms(), 60_000);
+        player.toggle(&settings);
+        assert_eq!((id(&player), engine.loaded().1), ("a", 60_000));
+    }
+
+    #[test]
+    fn moving_to_another_device_is_the_same_listen() {
+        let (mut player, engine, settings) = playing();
+        engine.at(State::Paused, engine.loaded().0, 60_000);
+        player.scrobbled = true;
+        let other = FakeEngine::default();
+        player.switch(Box::new(other.clone()), Some("Kitchen".into()), &settings);
+        assert_eq!(other.loaded().1, 60_000);
+        assert!(player.scrobbled && other.0.borrow().paused);
+    }
+
+    #[test]
+    fn a_paused_station_stays_paused_on_another_device() {
+        let (mut player, engine, settings) = playing();
+        player.play_radio(RadioStation::default());
+        engine.at(State::Paused, engine.loaded().0, 0);
+        let other = FakeEngine::default();
+        player.switch(Box::new(other.clone()), None, &settings);
+        assert!(other.0.borrow().paused);
+    }
+
+    #[test]
+    fn seeks_add_up_before_the_engine_has_caught_up() {
+        let (mut player, engine, settings) = playing();
+        engine.at(State::Playing, engine.loaded().0, 50_000);
+        player.tick(&settings);
+        for step in 1..=3 {
+            player.seek_by(-10);
+            let position = player.position_ms();
+            assert!(position.abs_diff(50_000 - step * 10_000) < 500, "{step}: {position}");
+        }
+        engine.at(State::Playing, engine.loaded().0, 20_100);
+        assert_eq!(player.position_ms(), 20_100);
+        // Back at the start, Previous goes to the song before rather than starting this one again.
+        player.queue.skip(true);
+        player.skip(false, &settings);
+        assert!(player.position_ms() < 3000);
+        player.skip(false, &settings);
+        assert_eq!(engine.0.borrow().loads.len(), 2);
+    }
+
+    #[test]
+    fn a_seek_is_believed_once_the_engine_has_moved() {
+        let seek = |from, to| Sought { from, to, at: Instant::now() };
+        let ms = Duration::from_millis;
+        // Not there yet, whichever way it is going and whether or not it is playing.
+        assert_eq!(seek(60_000, 50_000).position(60_100, ms(100)), 50_000);
+        assert_eq!(seek(60_000, 90_000).position(60_000, ms(500)), 90_000);
+        // There, and playing on.
+        assert_eq!(seek(60_000, 50_000).position(50_900, ms(1000)), 50_900);
+        assert_eq!(seek(60_000, 90_000).position(90_900, ms(1000)), 90_900);
+        // It wouldn't move.
+        assert_eq!(seek(60_000, 90_000).position(63_100, ms(3100)), 63_100);
+    }
+
+    #[test]
+    fn a_restored_queue_keeps_its_place_until_played() {
+        let (mut player, _, _) = playing();
+        player.restore(vec![song("flac", 900), song("mp3", 128)], 1, 42_000);
+        player.queue.add(vec![song("flac", 900)]);
+        player.queue_changed();
+        assert_eq!(player.place_ms(), 42_000);
+    }
+
+    #[test]
+    fn a_song_of_unknown_length_is_not_recorded_at_once() {
+        let (mut player, engine, settings) = playing();
+        player.play_songs(vec![Song { duration: None, ..song("flac", 900) }], None, &settings);
+        engine.at(State::Playing, engine.loaded().0, 5000);
+        player.tick(&settings);
+        assert!(!player.scrobbled);
+        engine.at(State::Playing, engine.loaded().0, SCROBBLE_AFTER_MS);
+        player.tick(&settings);
+        assert!(player.scrobbled);
     }
 
     #[test]

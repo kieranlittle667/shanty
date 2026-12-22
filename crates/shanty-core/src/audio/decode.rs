@@ -107,7 +107,8 @@ impl Decoder {
                     audio.copy_to_vec_interleaved(&mut samples);
                     return Ok(Some(Block { samples, channels, rate }));
                 }
-                Err(Error::DecodeError(_)) if bad < MAX_BAD_PACKETS => bad += 1,
+                // Either means that only this packet is bad.
+                Err(Error::DecodeError(_) | Error::IoError(_)) if bad < MAX_BAD_PACKETS => bad += 1,
                 Err(_) => return Err("the audio couldn't be decoded".to_owned()),
             }
         }
@@ -164,6 +165,21 @@ mod tests {
         }
         assert_eq!(seconds.keys().copied().collect::<Vec<_>>(), [22_050, 32_000]);
         assert!(seconds.values().all(|s| (0.15..0.25).contains(s)), "{seconds:?}");
+    }
+
+    #[test]
+    fn a_damaged_packet_does_not_end_the_song() {
+        let mut file = include_bytes!("../../tests/data/tone.m4a").to_vec();
+        // One the decoder runs off the end of.
+        file[242..266].fill(0);
+        let length = file.len() as u64;
+        let (buffer, control) = buffer::start(Box::new(Cursor::new(file)), Some(length), false);
+        let mut decoder = Decoder::open(buffer, &control, "audio/mp4").unwrap();
+        let mut blocks = 0;
+        while decoder.next_block().unwrap().is_some() {
+            blocks += 1;
+        }
+        assert!(blocks > 5, "{blocks}");
     }
 
     #[test]

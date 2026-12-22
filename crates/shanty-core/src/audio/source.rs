@@ -31,7 +31,8 @@ struct Shared {
     seekable: AtomicBool,
     /// Raised by each seek, so blocks decoded before it are discarded.
     generation: AtomicU64,
-    seek_to: Mutex<Option<u64>>,
+    /// Where to move to, in milliseconds, and the generation that begins there.
+    seek_to: Mutex<Option<(u64, u64)>>,
     /// Milliseconds at the last seek, and microseconds played since.
     base_ms: AtomicU64,
     played_us: AtomicU64,
@@ -98,10 +99,13 @@ impl Handle {
     }
 
     pub fn seek(&self, position_ms: u64) {
-        *lock(&self.0.seek_to) = Some(position_ms);
+        // The request names its generation, so the decoder can't take it for an earlier one's and
+        // have everything it goes on to decode thrown away.
+        let mut request = lock(&self.0.seek_to);
         self.0.base_ms.store(position_ms, Ordering::Release);
         self.0.played_us.store(0, Ordering::Release);
-        self.0.generation.fetch_add(1, Ordering::AcqRel);
+        let generation = self.0.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        *request = Some((position_ms, generation));
     }
 
     pub fn position_ms(&self) -> u64 {
@@ -173,7 +177,7 @@ pub fn new(
     let (sender, blocks) = mpsc::sync_channel(AHEAD);
     if seek_ms > 0 {
         shared.base_ms.store(seek_ms, Ordering::Release);
-        *lock(&shared.seek_to) = Some(seek_ms);
+        *lock(&shared.seek_to) = Some((seek_ms, 0));
     }
     let decoding = Arc::clone(&shared);
     let spawned = thread::Builder::new().name("decode".into()).spawn(move || {
@@ -264,9 +268,8 @@ fn decode(
         if shared.cancelled.load(Ordering::Acquire) {
             return Ok(());
         }
-        let wanted = shared.generation.load(Ordering::Acquire);
         let request = lock(&shared.seek_to).take();
-        if let Some(to) = request {
+        if let Some((to, wanted)) = request {
             generation = wanted;
             // As above: after the end, start afresh before moving back.
             if ended && shared.seekable.load(Ordering::Acquire) {
@@ -644,6 +647,18 @@ pub(super) mod tests {
         handle.seek(0);
         take(&mut source, RATE as usize);
         assert_eq!(handle.failure(), None);
+    }
+
+    #[test]
+    fn many_seeks_in_a_row_never_leave_it_waiting() {
+        let (mut source, handle) = song(4);
+        for turn in 0..300 {
+            handle.seek(turn % 4 * 500);
+            if turn % 7 == 0 {
+                take(&mut source, 10);
+            }
+        }
+        take(&mut source, 10);
     }
 
     #[test]
