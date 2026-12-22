@@ -1472,7 +1472,7 @@ impl App {
             return None;
         }
         let queue = &state.player.queue;
-        let position = if state.player.current_song().is_some() { state.player.position_ms() } else { 0 };
+        let position = state.player.place_ms();
         // Podcast episodes can't be part of a saved queue.
         if queue.entries().iter().any(|e| !e.song.channel_id.is_empty()) {
             return None;

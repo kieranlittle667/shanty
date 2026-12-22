@@ -329,7 +329,10 @@ impl Worker {
         self.interrupted = None;
         match result {
             Ok(item) => self.current = Some(item),
-            Err(why) => self.emit(Event::Failed(token, why)),
+            Err(why) => {
+                *self.status.lock().unwrap_or_else(PoisonError::into_inner) = Status::default();
+                self.emit(Event::Failed(token, why));
+            }
         }
     }
 
@@ -356,18 +359,21 @@ impl Worker {
     }
 
     fn seek(&mut self, position_ms: u64) {
-        let Some(current) = &self.current else {
+        let Some(current) = &mut self.current else {
             return;
         };
         if current.track.live {
             return;
         }
         if self.interrupted.is_some() {
+            let token = current.track.token;
             self.interrupted = Some(position_ms);
-            self.set_status(State::Paused, current.track.token, position_ms);
+            self.set_status(State::Paused, token, position_ms);
             return;
         }
-        if current.track.server_seek {
+        if current.track.server_seek && self.paused {
+            self.hold(position_ms);
+        } else if current.track.server_seek {
             // Converted audio can't be skipped through, so it is asked for again from there.
             let track = current.track.clone();
             let next = self.next.as_ref().map(|n| n.track.clone());
@@ -375,8 +381,24 @@ impl Worker {
             if let Some(next) = next {
                 self.preload(next);
             }
+        } else if !current.seen_playing {
+            // Players refuse to skip through what they haven't started.
+            current.seek_after = Some(position_ms);
         } else if let Err(error) = self.renderer.seek(position_ms) {
             tracing::warn!(%error, "the player wouldn't skip");
+        }
+    }
+
+    /// Pauses by stopping the player, for when it can't be paused where it is wanted. Carrying on
+    /// sends the song afresh from `position_ms`.
+    fn hold(&mut self, position_ms: u64) {
+        let _ = self.renderer.stop();
+        let next = self.next.take();
+        self.drop_item(next);
+        self.paused_at = Instant::now();
+        self.interrupted = Some(position_ms);
+        if let Some(current) = &self.current {
+            self.set_status(State::Paused, current.track.token, position_ms);
         }
     }
 
@@ -415,10 +437,16 @@ impl Worker {
             Command::Pause(paused) => {
                 if let Some(position) = self.interrupted {
                     // A stopped player would start again from the beginning, so send the song afresh.
-                    if !paused && let Some(track) = self.current.as_ref().map(|c| c.track.clone()) {
-                        self.load(track, position, true);
+                    let song = self.current.as_ref().map(|c| (c.track.clone(), c.announced));
+                    if !paused && let Some((track, announced)) = song {
+                        self.load(track, position, announced);
                     }
                     return;
+                }
+                // Players refuse to pause what they haven't started.
+                if paused && let Some(current) = self.current.as_ref().filter(|c| !c.seen_playing) {
+                    let place = current.seek_after.unwrap_or(current.offset_ms);
+                    return self.hold(place);
                 }
                 let result = if paused { self.renderer.pause() } else { self.renderer.play() };
                 match result {
@@ -516,12 +544,11 @@ impl Worker {
         {
             self.heard_ms = at + current.offset_ms;
         }
-        // Pressing play on the player itself carries on, here as well as there.
-        if state == TransportState::Playing && ours {
+        // Pressing play on the player itself carries on, here as well as there. One just told to
+        // pause or stop may say it is playing for a little longer.
+        if state == TransportState::Playing && ours && self.paused_at.elapsed() > PAUSE_SETTLES {
             self.interrupted = None;
-            if self.paused && self.paused_at.elapsed() > PAUSE_SETTLES {
-                self.paused = false;
-            }
+            self.paused = false;
         }
         if let Some(at) = self.interrupted {
             self.set_status(State::Paused, token, at);
@@ -746,6 +773,36 @@ mod tests {
         engine.set_paused(false);
         collect(&engine, |_, status| status.state == State::Playing);
         assert_eq!(fake.calls().iter().filter(|c| c.starts_with("SetAVTransportURI")).count(), 2);
+    }
+
+    #[test]
+    fn moving_a_paused_converted_song_leaves_it_paused() {
+        let (engine, fake) = engine(Config { supports_next: true, play_ms: 60_000 });
+        engine.load(Track { server_seek: true, ..long_track() });
+        collect(&engine, |_, status| status.state == State::Playing);
+        engine.set_paused(true);
+        collect(&engine, |_, status| status.state == State::Paused);
+        engine.seek(30_000);
+        collect(&engine, |_, status| status.state == State::Paused && status.position_ms == 30_000);
+        thread::sleep(Duration::from_millis(1500));
+        assert_eq!(engine.status().state, State::Paused);
+        assert_eq!(fake.calls().iter().filter(|c| *c == "Play").count(), 1, "{:?}", fake.calls());
+        engine.set_paused(false);
+        collect(&engine, |_, status| status.state == State::Playing && status.position_ms >= 30_000);
+    }
+
+    #[test]
+    fn a_song_paused_before_it_starts_waits() {
+        let (engine, fake) = engine(Config { supports_next: true, play_ms: 60_000 });
+        engine.load(Track { start_ms: 20_000, ..long_track() });
+        engine.set_paused(true);
+        collect(&engine, |_, status| status.state == State::Paused);
+        thread::sleep(Duration::from_millis(1500));
+        assert_eq!(engine.status().position_ms, 20_000);
+        assert_eq!(fake.calls().last().map(String::as_str), Some("Stop"));
+        engine.set_paused(false);
+        let seen = collect(&engine, |_, status| status.state == State::Playing && status.position_ms >= 20_000);
+        assert_eq!(seen, vec![Event::Started(1)]);
     }
 
     #[test]

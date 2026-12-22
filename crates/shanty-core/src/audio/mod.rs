@@ -92,6 +92,8 @@ pub enum Event {
     /// A song finished and nothing was queued behind it.
     Ended(u64),
     Failed(u64, String),
+    /// There is no sound device to play the song on, so there is nothing wrong with the song.
+    NoOutput(u64, String),
     /// A network player never asked for the song, so there is nothing wrong with the song.
     NoResponse(u64),
     /// A song was measured, so it needn't be again.
@@ -325,6 +327,27 @@ struct Worker {
     fading: Option<(Loaded, u64)>,
 }
 
+/// How to get to another place in a song.
+#[derive(Debug, PartialEq, Eq)]
+enum SeekBy {
+    /// Move within the stream, to this far from where it begins.
+    Stream(u64),
+    /// Ask the server for a new stream that begins there.
+    Server,
+    Nothing,
+}
+
+/// How to get to `to` in a song now at `now`, in a stream that began `offset` into it.
+fn seek_by(seekable: bool, by_server: bool, offset: u64, now: u64, to: u64) -> SeekBy {
+    match to.checked_sub(offset) {
+        Some(place) if seekable => SeekBy::Stream(place),
+        _ if by_server => SeekBy::Server,
+        // Forwards through a stream that can't be sought: decode and discard.
+        Some(place) if to > now => SeekBy::Stream(place),
+        _ => SeekBy::Nothing,
+    }
+}
+
 impl Worker {
     fn run(mut self, commands: &Receiver<Command>) {
         loop {
@@ -389,7 +412,8 @@ impl Worker {
             }
             Ok(output) => chained.unwrap_or_else(|| Arc::clone(&output.player)),
             Err(why) => {
-                self.emit(Event::Failed(track.token, why));
+                handle.cancel();
+                self.emit(Event::NoOutput(track.token, why));
                 return None;
             }
         };
@@ -455,28 +479,28 @@ impl Worker {
     }
 
     fn seek(&mut self, position_ms: u64) {
-        let Some(current) = &mut self.current else {
+        let Some(current) = &self.current else {
             return;
         };
         if current.track.live {
             return;
         }
-        if current.handle.seekable() {
-            current.offset_ms = 0;
-            current.handle.seek(position_ms);
-        } else if current.track.server_seek {
-            let track = current.track.clone();
-            let next = self.next.as_ref().map(|n| n.track.clone());
-            self.load(track, position_ms);
-            if let Some(current) = &mut self.current {
-                current.announced = true;
+        let by_server = current.track.server_seek;
+        match seek_by(current.handle.seekable(), by_server, current.offset_ms, Self::position_of(current), position_ms)
+        {
+            SeekBy::Stream(place) => current.handle.seek(place),
+            SeekBy::Server => {
+                let (track, announced) = (current.track.clone(), current.announced);
+                let next = self.next.as_ref().map(|n| n.track.clone());
+                self.load(track, position_ms);
+                if let Some(current) = &mut self.current {
+                    current.announced = announced;
+                }
+                if let Some(next) = next {
+                    self.next = self.ready_next(next);
+                }
             }
-            if let Some(next) = next {
-                self.next = self.ready_next(next);
-            }
-        } else if position_ms > Self::position_of(current) {
-            // Forwards through a stream that can't be sought: decode and discard.
-            current.handle.seek(position_ms.saturating_sub(current.offset_ms));
+            SeekBy::Nothing => {}
         }
     }
 
@@ -522,8 +546,12 @@ impl Worker {
             Command::DeviceFailed(why) => {
                 if self.output.is_some() {
                     self.paused = true;
+                    let playing = self.current.is_some();
                     self.reopen();
-                    self.emit(Event::DeviceLost(why));
+                    // With no other device to go to, that has been reported instead.
+                    if self.current.is_some() || !playing {
+                        self.emit(Event::DeviceLost(why));
+                    }
                 }
             }
             Command::Quit => {}
@@ -532,14 +560,14 @@ impl Worker {
 
     /// Moves playback to a freshly opened device, keeping the place.
     fn reopen(&mut self) {
-        let current = self.current.as_ref().map(|c| (c.track.clone(), Self::position_of(c)));
+        let current = self.current.as_ref().map(|c| (c.track.clone(), Self::position_of(c), c.announced));
         let next = self.next.as_ref().map(|n| n.track.clone());
         self.clear();
         self.output = None;
-        if let Some((track, position)) = current {
+        if let Some((track, position, announced)) = current {
             self.load(track, position);
             if let Some(current) = &mut self.current {
-                current.announced = true;
+                current.announced = announced;
             }
             if let Some(next) = next {
                 self.next = self.ready_next(next);
@@ -695,6 +723,20 @@ mod tests {
         assert!(ended, "the second song never finished");
         // Together they last the six seconds of one, then the four of the other that it overlapped.
         assert!(started.elapsed().as_secs_f32() < 11.5);
+    }
+
+    #[test]
+    fn a_seek_counts_from_where_the_stream_began() {
+        // A whole file.
+        assert_eq!(seek_by(true, false, 0, 50_000, 10_000), SeekBy::Stream(10_000));
+        // A converted copy the server had kept, sent from a minute in.
+        assert_eq!(seek_by(true, true, 60_000, 65_000, 90_000), SeekBy::Stream(30_000));
+        assert_eq!(seek_by(true, true, 60_000, 65_000, 10_000), SeekBy::Server);
+        // One being converted now.
+        assert_eq!(seek_by(false, true, 60_000, 65_000, 90_000), SeekBy::Server);
+        // A stream that can neither be sought nor asked for again only goes forwards.
+        assert_eq!(seek_by(false, false, 0, 5000, 9000), SeekBy::Stream(9000));
+        assert_eq!(seek_by(false, false, 0, 5000, 1000), SeekBy::Nothing);
     }
 
     #[test]
