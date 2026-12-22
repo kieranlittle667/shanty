@@ -133,13 +133,17 @@ fn edit(app: &Rc<App>, existing: Option<Server>) {
             continue;
         }
         // A saved password must not follow an edit to a different server.
-        let moved = original.as_ref().is_some_and(|o| {
+        let elsewhere = original.as_ref().is_some_and(|o| {
             ServerUrl::parse(&o.url, o.allow_insecure).map_or(true, |old| old.as_str() != url.as_str())
-                || o.auth != server.auth
         });
+        let moved = elsewhere || original.as_ref().is_some_and(|o| o.auth != server.auth);
         if entered.is_empty() && (is_new || moved) {
             app.alert("Enter the password or API key. It is needed again when the address or sign-in method changes.");
             continue;
+        }
+        if elsewhere {
+            // The library chosen was one of the other server's.
+            server.library.clear();
         }
         server.url = url.as_str().to_owned();
         if server.name.is_empty() {

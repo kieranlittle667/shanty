@@ -83,7 +83,8 @@ pub fn with_app(f: impl FnOnce(&Rc<App>)) {
 /// A view that has been opened, and where the user was in it.
 struct Page {
     view: View,
-    selected: Option<String>,
+    /// The selected row's key, and its place in case that row goes.
+    selected: Option<(String, usize)>,
 }
 
 pub struct State {
@@ -130,7 +131,9 @@ pub struct App {
     list: MainList,
     now: ListBox,
     live: StaticText,
+    previous: Button,
     play: Button,
+    next: Button,
     volume: Slider,
     pub state: RefCell<State>,
     /// Counts connections, so work for an old one stops.
@@ -185,6 +188,12 @@ fn rows(items: Vec<Item>) -> Vec<(String, Item)> {
         .collect()
 }
 
+/// The key of the row to land on: the one with `key`, or whatever is now at `row` if it has gone.
+fn landing<'a>(rows: &'a [(String, Item)], key: &str, row: usize) -> Option<&'a str> {
+    let at = rows.iter().position(|(k, _)| k == key).unwrap_or_else(|| row.min(rows.len().saturating_sub(1)));
+    rows.get(at).map(|(k, _)| k.as_str())
+}
+
 /// A queue to save: where to, the songs, which is current and how far into it.
 type Snapshot = (Arc<Subsonic>, Option<Arc<Native>>, Vec<String>, Option<usize>, u64);
 
@@ -194,6 +203,20 @@ fn save_queue((api, native, ids, current, position): Snapshot) -> Result<(), Err
     match native {
         Some(native) if ids.len() > MAX_IDS => native.save_queue(&ids, current.unwrap_or(0), position),
         _ => api.save_play_queue(&ids, current, position),
+    }
+}
+
+/// Saves the queue, giving the server a moment but never waiting for long.
+pub fn save_queue_briefly(snapshot: Snapshot) {
+    let (done, wait) = mpsc::channel();
+    let started = thread::Builder::new().name("save".into()).spawn(move || {
+        if let Err(error) = save_queue(snapshot) {
+            tracing::warn!(%error, "couldn't save the queue");
+        }
+        let _ = done.send(());
+    });
+    if started.is_ok() {
+        let _ = wait.recv_timeout(Duration::from_secs(3));
     }
 }
 
@@ -328,7 +351,9 @@ impl App {
             list,
             now,
             live,
+            previous,
             play,
+            next,
             volume,
             state: RefCell::new(State {
                 settings,
@@ -359,7 +384,7 @@ impl App {
         });
         APP.with_borrow_mut(|slot| *slot = Some(Rc::clone(&app)));
 
-        app.bind(previous, next);
+        app.bind();
         app.reset_sections();
         window_geometry::restore(
             &app.frame,
@@ -370,7 +395,7 @@ impl App {
         app
     }
 
-    fn bind(self: &Rc<Self>, previous: Button, next: Button) {
+    fn bind(self: &Rc<Self>) {
         self.frame.on_menu_selected(|event| {
             if let Some(action) = action_for_id(event.get_id()) {
                 with_app(|app| app.run(action));
@@ -440,9 +465,9 @@ impl App {
             });
         });
         self.list.on_context_menu(|| with_app(|app| app.context_menu()));
-        previous.on_click(|_| with_app(|app| app.run(Action::Previous)));
+        self.previous.on_click(|_| with_app(|app| app.run(Action::Previous)));
         self.play.on_click(|_| with_app(|app| app.run(Action::PlayPause)));
-        next.on_click(|_| with_app(|app| app.run(Action::Next)));
+        self.next.on_click(|_| with_app(|app| app.run(Action::Next)));
         self.volume.on_slider(|_| {
             with_app(|app| {
                 // The screen reader reads the slider, so nothing more is said.
@@ -522,6 +547,8 @@ impl App {
     pub fn connect(self: &Rc<Self>) {
         let server = self.state.borrow().settings.active().cloned();
         let number = self.connection.fetch_add(1, Ordering::SeqCst) + 1;
+        // Taken before the queue is cleared.
+        let unsaved = self.unsaved_queue();
         {
             let mut state = self.state.borrow_mut();
             state.player.set_server(None);
@@ -536,6 +563,9 @@ impl App {
         }
         self.reset_sections();
         let Some(server) = server else {
+            if let Some(unsaved) = unsaved {
+                tasks::spawn(move || save_queue_briefly(unsaved), |()| {});
+            }
             self.say(&format!("No server yet. Press {COMMAND} Shift N to add one."));
             return;
         };
@@ -544,8 +574,14 @@ impl App {
         let username = server.username.clone();
         let name = server.name.clone();
         tasks::spawn(
-            // Only the first connection is patient, so a wrong address still fails quickly.
-            move || sign_in(&server, number == 1),
+            move || {
+                // First, since the same server may be asked for it next.
+                if let Some(unsaved) = unsaved {
+                    save_queue_briefly(unsaved);
+                }
+                // Only the first connection is patient, so a wrong address still fails quickly.
+                sign_in(&server, number == 1)
+            },
             move |result| {
                 if app.connection.load(Ordering::SeqCst) != number {
                     return;
@@ -784,7 +820,7 @@ impl App {
     }
 
     fn remember_selection(&self, state: &mut State) {
-        let selected = self.list.selected();
+        let selected = self.list.selected().zip(self.list.selected_index());
         if let Some(page) = state.stacks.get_mut(state.section).and_then(|s| s.last_mut()) {
             page.selected = selected.or_else(|| page.selected.take());
         }
@@ -833,6 +869,7 @@ impl App {
             let mut state = self.state.borrow_mut();
             state.generation += 1;
             state.offset = 0;
+            state.loading_more = false;
             (state.generation, state.api.clone(), state.native.clone())
         };
         let title = clean(&self.title_of(&view));
@@ -869,6 +906,15 @@ impl App {
         );
     }
 
+    /// Fetches the current view again after something in it changed, keeping the user's place.
+    pub fn reload(self: &Rc<Self>) {
+        {
+            let mut state = self.state.borrow_mut();
+            self.remember_selection(&mut state);
+        }
+        self.load(false);
+    }
+
     fn saved_selection(&self) -> Select<String> {
         let state = self.state.borrow();
         state
@@ -876,7 +922,7 @@ impl App {
             .get(state.section)
             .and_then(|s| s.last())
             .and_then(|p| p.selected.clone())
-            .map_or(Select::Start, Select::Key)
+            .map_or(Select::Start, |(key, _)| Select::Key(key))
     }
 
     fn show_loaded(&self, loaded: Loaded, select: Select<String>, speak: bool) {
@@ -902,6 +948,15 @@ impl App {
         let items = rows(items);
         let labels = self.labels(&items);
         let number = labels.len() as i64;
+        let select = match select {
+            Select::Key(key) => {
+                let state = self.state.borrow();
+                let page = state.stacks.get(state.section).and_then(|s| s.last());
+                let row = page.and_then(|p| p.selected.as_ref()).map_or(0, |(_, row)| *row);
+                landing(&items, &key, row).map_or(Select::Start, |k| Select::Key(k.to_owned()))
+            }
+            other => other,
+        };
         self.state.borrow_mut().items = items;
         self.list.update_labelled(labels, select);
         if speak {
@@ -921,10 +976,12 @@ impl App {
         self.list.update_labelled(labels, Select::Keep);
     }
 
-    /// Changes the row with `key`, if it is still shown.
-    pub fn change_item(&self, key: &str, change: impl FnOnce(&mut Item)) {
-        if let Some((_, item)) = self.state.borrow_mut().items.iter_mut().find(|(k, _)| k == key) {
-            change(item);
+    /// Changes every row shown for what `star` and `setRating` know as `id`.
+    pub fn change_items(&self, id: &str, change: impl Fn(&mut Item)) {
+        for (_, item) in &mut self.state.borrow_mut().items {
+            if item.annotation_id() == Some(id) {
+                change(item);
+            }
         }
         self.redraw();
     }
@@ -950,10 +1007,10 @@ impl App {
         tasks::spawn(
             move || view.load(&api, native.as_deref(), library.as_deref(), offset),
             move |result| {
-                app.state.borrow_mut().loading_more = false;
                 if app.state.borrow().generation != generation {
                     return;
                 }
+                app.state.borrow_mut().loading_more = false;
                 match result {
                     Ok(loaded) => {
                         let mut items: Vec<Item> = app
@@ -1070,9 +1127,10 @@ impl App {
 
     /// Selects a row by key once the view has been fetched again.
     pub fn select_on_load(&self, key: &str) {
+        let row = self.list.selected_index().unwrap_or(0);
         let state = &mut *self.state.borrow_mut();
         if let Some(page) = state.stacks.get_mut(state.section).and_then(|s| s.last_mut()) {
-            page.selected = Some(key.to_owned());
+            page.selected = Some((key.to_owned(), row));
         }
     }
 
@@ -1282,7 +1340,10 @@ impl App {
             A::NextPane => {
                 if self.sections.has_focus() {
                     self.list.set_focus();
-                } else if self.now.has_focus() || self.play.has_focus() || self.volume.has_focus() {
+                } else if self.now.has_focus()
+                    || [self.previous, self.play, self.next].iter().any(|b| b.has_focus())
+                    || self.volume.has_focus()
+                {
                     self.sections.set_focus();
                 } else {
                     self.now.set_focus();
@@ -1480,6 +1541,15 @@ impl App {
         Some((api, state.native.clone(), queue.song_ids(), queue.current_index(), position))
     }
 
+    /// What to save of the queue before it goes, if anything has changed or a song is part way through.
+    pub fn unsaved_queue(&self) -> Option<Snapshot> {
+        let changed = {
+            let state = self.state.borrow();
+            state.player.unsaved || state.player.current_song().is_some()
+        };
+        changed.then(|| self.queue_snapshot()).flatten()
+    }
+
     fn save_queue_if_due(&self) {
         {
             let state = self.state.borrow();
@@ -1510,11 +1580,7 @@ impl App {
         let timer = self.state.borrow_mut().timer.take();
         drop(timer);
         APP.with_borrow_mut(|slot| *slot = None);
-        let changed = {
-            let state = self.state.borrow();
-            state.player.unsaved || state.player.current_song().is_some()
-        };
-        let snapshot = changed.then(|| self.queue_snapshot()).flatten();
+        let snapshot = self.unsaved_queue();
         let geometry = window_geometry::capture(&self.frame);
         {
             let mut state = self.state.borrow_mut();
@@ -1528,17 +1594,25 @@ impl App {
         self.connection.fetch_add(1, Ordering::SeqCst);
         self.save_settings();
         if let Some(snapshot) = snapshot {
-            // Give the server a moment, but never hold up closing for long.
-            let (done, wait) = mpsc::channel();
-            let started = thread::Builder::new().name("save".into()).spawn(move || {
-                if let Err(error) = save_queue(snapshot) {
-                    tracing::warn!(%error, "couldn't save the queue");
-                }
-                let _ = done.send(());
-            });
-            if started.is_ok() {
-                let _ = wait.recv_timeout(Duration::from_secs(3));
-            }
+            save_queue_briefly(snapshot);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_selection_stays_near_a_row_that_goes() {
+        let list = |names: &[&str]| rows(names.iter().map(|n| Item::Note((*n).into())).collect());
+        let before = list(&["a", "b", "c"]);
+        assert_eq!(landing(&before, "note:b", 1), Some("note:b"));
+        // Moved: it is followed.
+        assert_eq!(landing(&list(&["b", "a", "c"]), "note:b", 1), Some("note:b"));
+        // Deleted: the next one takes its place, or the one before if it was last.
+        assert_eq!(landing(&list(&["a", "c"]), "note:b", 1), Some("note:c"));
+        assert_eq!(landing(&list(&["a", "b"]), "note:c", 2), Some("note:b"));
+        assert_eq!(landing(&[], "note:c", 2), None);
     }
 }

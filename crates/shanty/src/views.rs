@@ -274,7 +274,7 @@ impl View {
                 .entry
                 .into_iter()
                 .enumerate()
-                .map(|(position, song)| Item::Entry { song, position })
+                .map(|(position, song)| Item::Entry { song, position, playing: false })
                 .collect()),
             Self::SongsMenu => all(vec![
                 link("Random songs", View::Random { genre: None, years: None }),
@@ -347,20 +347,7 @@ impl View {
             Self::NewestEpisodes => all(api.get_newest_podcasts(100)?.into_iter().map(Item::Episode).collect()),
             Self::Bookmarks => all(api.get_bookmarks()?.into_iter().map(Item::Bookmark).collect()),
             Self::Shares => all(api.get_shares()?.into_iter().map(Item::Share).collect()),
-            Self::NowPlaying => all(api
-                .get_now_playing()?
-                .into_iter()
-                .map(|song| {
-                    if song.username.is_empty() {
-                        Item::Song(song)
-                    } else {
-                        let mut song = song;
-                        // Read the listener first.
-                        song.title = format!("{} is playing {}", song.username, song.display_title());
-                        Item::Song(song)
-                    }
-                })
-                .collect()),
+            Self::NowPlaying => all(songs(api.get_now_playing()?)),
             Self::Videos => all(songs(api.get_videos()?)),
             Self::Chat => all(api.get_chat_messages(None)?.into_iter().map(Item::Chat).collect()),
             Self::Users => all(api.get_users()?.into_iter().map(Item::User).collect()),
@@ -372,11 +359,8 @@ impl View {
                     (jukebox.gain * 100.0).round()
                 ))];
                 items.extend(jukebox.entry.into_iter().enumerate().map(|(position, song)| {
-                    let mut song = song;
-                    if jukebox.playing && position as i64 == jukebox.current_index {
-                        song.title = format!("Playing: {}", song.display_title());
-                    }
-                    Item::Entry { song, position }
+                    let playing = jukebox.playing && position as i64 == jukebox.current_index;
+                    Item::Entry { song, position, playing }
                 }));
                 all(items)
             }
