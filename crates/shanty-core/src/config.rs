@@ -5,6 +5,8 @@ use std::{
     fs,
     io::{self, Write as _},
     path::Path,
+    thread,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -134,25 +136,63 @@ impl Default for Settings {
     }
 }
 
+/// Settings that are there but couldn't be read. The file is left alone, so that starting again may
+/// still read it, and must be set aside before anything is saved in its place.
+#[derive(Debug)]
+pub struct Unread {
+    pub why: String,
+    /// The name the file will be given.
+    pub keep_as: String,
+}
+
+impl Unread {
+    fn new(dir: &Path, why: String) -> Self {
+        Self { why, keep_as: unused_name(dir) }
+    }
+
+    /// Renames the file so that new settings can be saved.
+    pub fn set_aside(&self, dir: &Path) -> io::Result<()> {
+        match fs::rename(dir.join(FILE_NAME), dir.join(unused_name(dir))) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// A name for old settings that doesn't replace any kept before.
+fn unused_name(dir: &Path) -> String {
+    let taken = |name: &String| dir.join(name).try_exists().unwrap_or(true);
+    let mut name = "settings.old.json".to_owned();
+    let mut number = 2;
+    while taken(&name) && number < 1000 {
+        name = format!("settings.old-{number}.json");
+        number += 1;
+    }
+    name
+}
+
 impl Settings {
     pub fn active(&self) -> Option<&Server> {
         self.servers.iter().find(|s| s.id == self.active_server).or_else(|| self.servers.first())
     }
 
-    /// Reads the settings in `dir`. A missing file gives the defaults. A damaged one is set aside,
-    /// so it isn't silently overwritten, and gives the defaults too.
-    pub fn load(dir: &Path) -> Self {
+    /// Reads the settings in `dir`. A missing file gives the defaults.
+    pub fn load(dir: &Path) -> Result<Self, Unread> {
         let path = dir.join(FILE_NAME);
-        match fs::read(&path) {
-            Ok(data) => serde_json::from_slice(&data).unwrap_or_else(|_| {
-                tracing::warn!("settings file is damaged, so it has been set aside");
-                if let Err(error) = fs::rename(&path, dir.join("settings.damaged.json")) {
-                    tracing::warn!(%error, "couldn't set the settings file aside");
+        let mut tries = 0;
+        let data = loop {
+            match fs::read(&path) {
+                Ok(data) => break data,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+                // A backup or virus scanner may have it for a moment.
+                Err(_) if tries < 3 => {
+                    tries += 1;
+                    thread::sleep(Duration::from_millis(100));
                 }
-                Self::default()
-            }),
-            Err(_) => Self::default(),
-        }
+                Err(error) => return Err(Unread::new(dir, error.to_string())),
+            }
+        };
+        serde_json::from_slice(&data).map_err(|error| Unread::new(dir, format!("The file is damaged: {error}")))
     }
 
     pub fn save(&self, dir: &Path) -> io::Result<()> {
@@ -204,12 +244,64 @@ mod tests {
         let mut settings = Settings::default();
         settings.servers.push(Server { id: new_id(), name: "Home".into(), ..Server::default() });
         settings.save(&dir).unwrap();
-        assert_eq!(Settings::load(&dir), settings);
+        assert_eq!(Settings::load(&dir).unwrap(), settings);
         let text = fs::read_to_string(dir.join(FILE_NAME)).unwrap();
         assert!(!text.to_lowercase().contains("password\""), "{text}");
-        fs::write(dir.join(FILE_NAME), "{nonsense").unwrap();
-        assert_eq!(Settings::load(&dir), Settings::default());
-        assert!(dir.join("settings.damaged.json").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn damaged_settings_are_kept_each_time() {
+        let dir = std::env::temp_dir().join(format!("shanty-test-{}", new_id()));
+        assert_eq!(Settings::load(&dir).unwrap(), Settings::default());
+        fs::create_dir_all(&dir).unwrap();
+        for (damaged, kept) in [("{one", "settings.old.json"), ("{two", "settings.old-2.json")] {
+            fs::write(dir.join(FILE_NAME), damaged).unwrap();
+            let unread = Settings::load(&dir).unwrap_err();
+            assert_eq!(unread.keep_as, kept);
+            // Untouched until there is something to save.
+            assert_eq!(fs::read_to_string(dir.join(FILE_NAME)).unwrap(), damaged);
+            unread.set_aside(&dir).unwrap();
+            Settings::default().save(&dir).unwrap();
+            assert_eq!(fs::read_to_string(dir.join(kept)).unwrap(), damaged);
+            assert_eq!(Settings::load(&dir).unwrap(), Settings::default());
+        }
+        assert_eq!(fs::read_to_string(dir.join("settings.old.json")).unwrap(), "{one");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Another program has the file open, or its permissions are wrong.
+    #[test]
+    fn settings_that_cannot_be_read_are_not_taken_for_none() {
+        let dir = std::env::temp_dir().join(format!("shanty-test-{}", new_id()));
+        let settings = Settings { volume: 12, ..Settings::default() };
+        settings.save(&dir).unwrap();
+        let path = dir.join(FILE_NAME);
+        #[cfg(windows)]
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap()
+        };
+        #[cfg(unix)]
+        let mode = |mode| {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        #[cfg(unix)]
+        mode(0);
+        let unread = Settings::load(&dir).unwrap_err();
+        #[cfg(windows)]
+        {
+            // It can't be set aside either while it is held, so nothing may be saved.
+            assert!(unread.set_aside(&dir).is_err());
+            drop(held);
+        }
+        #[cfg(unix)]
+        mode(0o600);
+        // Starting again finds them.
+        assert_eq!(Settings::load(&dir).unwrap(), settings);
+        unread.set_aside(&dir).unwrap();
+        assert!(!path.exists() && dir.join("settings.old.json").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 }

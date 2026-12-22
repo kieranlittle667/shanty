@@ -30,7 +30,7 @@ use shanty_api::{
 };
 use shanty_core::{
     audio::State as Audio,
-    config::{AuthKind, Server, Settings},
+    config::{AuthKind, Server, Settings, Unread},
     queue::Repeat,
     secrets,
 };
@@ -88,6 +88,8 @@ struct Page {
 
 pub struct State {
     pub settings: Settings,
+    /// Set while the settings file is one that couldn't be read, which mustn't be replaced.
+    pub unread: Option<Unread>,
     pub dir: PathBuf,
     pub api: Option<Arc<Subsonic>>,
     pub native: Option<Arc<Native>>,
@@ -263,7 +265,7 @@ fn sign_in(server: &Server, patient: bool) -> Result<Connected, String> {
 }
 
 impl App {
-    pub fn open(settings: Settings, dir: PathBuf) -> Rc<Self> {
+    pub fn open(settings: Settings, unread: Option<Unread>, dir: PathBuf) -> Rc<Self> {
         let frame = Frame::builder().with_title("Shanty").build();
         window_geometry::apply_defaults(&frame, Size::new(900, 600), Size::new(480, 320));
         frame.set_menu_bar(menu_bar(&settings, false));
@@ -332,6 +334,7 @@ impl App {
             volume,
             state: RefCell::new(State {
                 settings,
+                unread,
                 dir,
                 api: None,
                 native: None,
@@ -498,13 +501,33 @@ impl App {
 
     pub fn save_settings(&self) {
         let result = {
-            let state = self.state.borrow();
-            state.settings.save(&state.dir)
+            let state = &mut *self.state.borrow_mut();
+            let kept = state.unread.as_ref().map_or(Ok(()), |unread| unread.set_aside(&state.dir));
+            kept.and_then(|()| {
+                state.unread = None;
+                state.settings.save(&state.dir)
+            })
         };
         if let Err(error) = result {
             tracing::error!(%error, "couldn't save the settings");
-            self.say(&format!("Couldn't save the settings: {error}"));
+            self.alert(&format!("Couldn't save the settings: {error}"));
         }
+    }
+
+    /// Says why Shanty has started without the settings that are there, and what becomes of them.
+    pub fn explain_unread(&self) {
+        let message = match &self.state.borrow().unread {
+            Some(unread) => format!(
+                "Shanty couldn't read its settings, so your servers and preferences aren't loaded. {}. The settings \
+                 file hasn't been changed. Close Shanty and open it again to try once more. If you add a server or \
+                 change a setting instead, the old file is kept as {}. To find it, choose Help, Open the settings and \
+                 log folder.",
+                unread.why.trim_end_matches('.'),
+                unread.keep_as
+            ),
+            None => return,
+        };
+        self.alert(&message);
     }
 
     /// Redraws the menus after shortcuts change.
@@ -1526,7 +1549,10 @@ impl App {
             state.hotkeys = None;
         }
         self.connection.fetch_add(1, Ordering::SeqCst);
-        self.save_settings();
+        // Closing isn't a reason to give up on settings that may be readable next time.
+        if self.state.borrow().unread.is_none() {
+            self.save_settings();
+        }
         if let Some(snapshot) = snapshot {
             // Give the server a moment, but never hold up closing for long.
             let (done, wait) = mpsc::channel();

@@ -342,6 +342,8 @@ Passwords and keys are never written to the log. It can include error messages f
 
 **Sign-in failed with a server that works elsewhere.** Check the username, password and server address. If it uses LDAP or a similar system, try **Password sent as it is** over HTTPS only.
 
+**Shanty says it couldn't read its settings.** Another program may have the file open, or it may be damaged. Close Shanty and open it again. If you add a server or change a setting instead, Shanty keeps the old file as `settings.old.json` in the settings folder and starts a new one. To go back to it, close Shanty, delete `settings.json` and rename the old file to `settings.json`.
+
 **A station won't play.** Stations that use HLS aren't supported.
 
 **Play on another device finds nothing, or a player is found but stays silent.** Check that the player is on and on the same network, that your firewall allows Shanty on private networks, and that any VPN allows local network access.
