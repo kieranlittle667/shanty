@@ -124,6 +124,13 @@ impl Song {
     pub fn performer(&self) -> &str {
         if self.display_artist.is_empty() { &self.artist } else { &self.display_artist }
     }
+
+    /// Whether the server has the audio of this podcast episode. Some give it an id to play by even
+    /// without, and only the status says.
+    pub fn is_downloaded(&self) -> bool {
+        !self.stream_id.is_empty()
+            && !matches!(self.status.as_str(), "new" | "downloading" | "error" | "deleted" | "skipped")
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -472,6 +479,15 @@ pub struct Starred {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_downloaded_episodes_can_be_played() {
+        let episode = |id: &str, status: &str| Song { stream_id: id.into(), status: status.into(), ..Song::default() };
+        assert!(episode("7", "completed").is_downloaded());
+        assert!(episode("7", "").is_downloaded());
+        assert!(!episode("", "completed").is_downloaded());
+        assert!(!episode("7", "skipped").is_downloaded());
+    }
 
     #[test]
     fn numeric_ids_and_missing_fields_are_accepted() {
