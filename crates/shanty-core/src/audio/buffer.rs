@@ -72,10 +72,6 @@ impl Control {
         }
     }
 
-    pub fn is_seekable(&self) -> bool {
-        self.0.seekable.load(Ordering::Acquire)
-    }
-
     /// Whether this is an MP4 file, once enough of it has arrived to tell. Its index may be at the
     /// end, so it can only be opened by seeking.
     pub fn is_mp4(&self) -> bool {
@@ -92,8 +88,18 @@ impl Control {
         let mut state = self.0.lock();
         state.position = 0;
         state.replaced += 1;
+        if !state.done || state.failed {
+            // Detection starts over, and still mustn't look for the end.
+            self.0.seekable.store(false, Ordering::Release);
+        }
         drop(state);
         Buffer(Arc::clone(&self.0))
+    }
+
+    /// Whether all of it has arrived.
+    pub fn complete(&self) -> bool {
+        let state = self.0.lock();
+        state.done && !state.failed
     }
 
     /// Whether the download broke off, rather than finished.

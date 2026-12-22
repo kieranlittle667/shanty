@@ -337,13 +337,22 @@ enum SeekBy {
     Nothing,
 }
 
+/// What is known of whether a stream can be sought.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Anywhere,
+    Forwards,
+    /// Nothing yet, but none of it has been decoded either.
+    Connecting,
+}
+
 /// How to get to `to` in a song now at `now`, in a stream that began `offset` into it.
-fn seek_by(seekable: bool, by_server: bool, offset: u64, now: u64, to: u64) -> SeekBy {
+fn seek_by(reach: Reach, by_server: bool, offset: u64, now: u64, to: u64) -> SeekBy {
     match to.checked_sub(offset) {
-        Some(place) if seekable => SeekBy::Stream(place),
+        Some(place) if reach == Reach::Anywhere => SeekBy::Stream(place),
         _ if by_server => SeekBy::Server,
-        // Forwards through a stream that can't be sought: decode and discard.
-        Some(place) if to > now => SeekBy::Stream(place),
+        // Through a stream that can't be sought: decode and discard.
+        Some(place) if to > now || reach == Reach::Connecting => SeekBy::Stream(place),
         _ => SeekBy::Nothing,
     }
 }
@@ -485,9 +494,13 @@ impl Worker {
         if current.track.live {
             return;
         }
-        let by_server = current.track.server_seek;
-        match seek_by(current.handle.seekable(), by_server, current.offset_ms, Self::position_of(current), position_ms)
-        {
+        let reach = match (current.handle.connecting(), current.handle.seekable()) {
+            (true, _) => Reach::Connecting,
+            (false, true) => Reach::Anywhere,
+            (false, false) => Reach::Forwards,
+        };
+        let (by_server, now) = (current.track.server_seek, Self::position_of(current));
+        match seek_by(reach, by_server, current.offset_ms, now, position_ms) {
             SeekBy::Stream(place) => current.handle.seek(place),
             SeekBy::Server => {
                 let (track, announced) = (current.track.clone(), current.announced);
@@ -728,15 +741,18 @@ mod tests {
     #[test]
     fn a_seek_counts_from_where_the_stream_began() {
         // A whole file.
-        assert_eq!(seek_by(true, false, 0, 50_000, 10_000), SeekBy::Stream(10_000));
+        assert_eq!(seek_by(Reach::Anywhere, false, 0, 50_000, 10_000), SeekBy::Stream(10_000));
         // A converted copy the server had kept, sent from a minute in.
-        assert_eq!(seek_by(true, true, 60_000, 65_000, 90_000), SeekBy::Stream(30_000));
-        assert_eq!(seek_by(true, true, 60_000, 65_000, 10_000), SeekBy::Server);
+        assert_eq!(seek_by(Reach::Anywhere, true, 60_000, 65_000, 90_000), SeekBy::Stream(30_000));
+        assert_eq!(seek_by(Reach::Anywhere, true, 60_000, 65_000, 10_000), SeekBy::Server);
         // One being converted now.
-        assert_eq!(seek_by(false, true, 60_000, 65_000, 90_000), SeekBy::Server);
+        assert_eq!(seek_by(Reach::Forwards, true, 60_000, 65_000, 90_000), SeekBy::Server);
+        assert_eq!(seek_by(Reach::Connecting, true, 60_000, 60_000, 90_000), SeekBy::Server);
         // A stream that can neither be sought nor asked for again only goes forwards.
-        assert_eq!(seek_by(false, false, 0, 5000, 9000), SeekBy::Stream(9000));
-        assert_eq!(seek_by(false, false, 0, 5000, 1000), SeekBy::Nothing);
+        assert_eq!(seek_by(Reach::Forwards, false, 0, 5000, 9000), SeekBy::Stream(9000));
+        assert_eq!(seek_by(Reach::Forwards, false, 0, 5000, 1000), SeekBy::Nothing);
+        // Until it is known which, either way will do.
+        assert_eq!(seek_by(Reach::Connecting, false, 0, 5000, 1000), SeekBy::Stream(1000));
     }
 
     #[test]

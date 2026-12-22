@@ -28,6 +28,8 @@ struct Shared {
     started: AtomicBool,
     finished: AtomicBool,
     waiting: AtomicBool,
+    /// Whether the song has been opened, so that it is known whether it is seekable.
+    opened: AtomicBool,
     seekable: AtomicBool,
     /// Raised by each seek, so blocks decoded before it are discarded.
     generation: AtomicU64,
@@ -56,6 +58,7 @@ impl Default for Shared {
             started: AtomicBool::default(),
             finished: AtomicBool::default(),
             waiting: AtomicBool::default(),
+            opened: AtomicBool::default(),
             seekable: AtomicBool::default(),
             generation: AtomicU64::default(),
             seek_to: Mutex::default(),
@@ -122,6 +125,11 @@ impl Handle {
 
     pub fn waiting(&self) -> bool {
         self.0.waiting.load(Ordering::Acquire)
+    }
+
+    /// Whether the song is still being connected to. It can then be told to start anywhere.
+    pub fn connecting(&self) -> bool {
+        !self.0.opened.load(Ordering::Acquire)
     }
 
     pub fn seekable(&self) -> bool {
@@ -232,6 +240,7 @@ fn decode(
     }
     let mut decoder = Decoder::open(buffer, &control, &media.content_type)?;
     shared.seekable.store(!live && media.content_length.is_some(), Ordering::Release);
+    shared.opened.store(true, Ordering::Release);
     // A song heard from part way in can't be measured, as only the rest of it is sent.
     let mut meter = None;
     if let Some(level) = level.filter(|_| !live && offset_seconds == 0) {
@@ -271,17 +280,28 @@ fn decode(
         let request = lock(&shared.seek_to).take();
         if let Some((to, wanted)) = request {
             generation = wanted;
+            let seekable = shared.seekable.load(Ordering::Acquire);
             // As above: after the end, start afresh before moving back.
-            if ended && shared.seekable.load(Ordering::Acquire) {
+            if seekable && (ended || decoder.joined) {
                 decoder = Decoder::open(control.reread(), &control, &media.content_type)?;
+                decoded_us = 0;
             }
             ended = false;
             meter = None;
-            if shared.seekable.load(Ordering::Acquire) {
-                decoder.seek(to)?;
-                skip_until_us = None;
-            } else {
+            skip_until_us = None;
+            if !seekable {
                 skip_until_us = Some(to * 1000);
+            } else {
+                let mut found = decoder.seek(to)?;
+                if !found && control.complete() {
+                    decoder = Decoder::open(control.reread(), &control, &media.content_type)?;
+                    found = decoder.seek(to)?;
+                }
+                if !found {
+                    decoder = Decoder::open(control.reread(), &control, &media.content_type)?;
+                    decoded_us = 0;
+                    skip_until_us = Some(to * 1000);
+                }
             }
         }
         if ended {
@@ -562,10 +582,14 @@ pub(super) mod tests {
     }
 
     fn opener(file: Vec<u8>) -> Opener {
+        opener_of(file, "audio/wav")
+    }
+
+    fn opener_of(file: Vec<u8>, content_type: &'static str) -> Opener {
         Arc::new(move |_| {
             Ok(shanty_api::MediaResponse {
                 reader: Box::new(Cursor::new(file.clone())),
-                content_type: "audio/wav".into(),
+                content_type: content_type.into(),
                 content_length: Some(file.len() as u64),
                 file_name: None,
             })
@@ -647,6 +671,103 @@ pub(super) mod tests {
         handle.seek(0);
         take(&mut source, RATE as usize);
         assert_eq!(handle.failure(), None);
+    }
+
+    #[test]
+    fn joined_ogg_streams_can_be_moved_about_in() {
+        // 0.2 seconds at 22.05 kHz followed by 0.2 seconds at 32 kHz.
+        let file = include_bytes!("../../tests/data/chained.ogg").to_vec();
+        for level in [None, Some(Level { target_lufs: -14.0, known: None })] {
+            let (mut source, handle) = new(opener_of(file.clone(), "audio/ogg"), 0, 0, 1.0, false, level);
+            // Into the second from the first, back to the first, and within the second.
+            for (to, rate) in [(300, 32_000), (50, 22_050), (250, 32_000), (350, 32_000), (0, 22_050)] {
+                handle.seek(to);
+                take(&mut source, 100);
+                assert_eq!((source.rate, handle.failure()), (rate, None), "{to}");
+                assert!((to..to + 50).contains(&handle.position_ms()), "{to}: {}", handle.position_ms());
+            }
+            // And then on to the end.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while source.next().is_some() {
+                assert!(Instant::now() < deadline, "it never ended");
+            }
+            assert_eq!((source.rate, handle.failure()), (32_000, None));
+        }
+    }
+
+    /// Hands over what it has, then waits for `rest` before saying more.
+    struct Slow(Cursor<Vec<u8>>, mpsc::Receiver<Vec<u8>>);
+
+    impl std::io::Read for Slow {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.0.read(out)?;
+            if read > 0 {
+                return Ok(read);
+            }
+            self.1.recv().map_or(Ok(0), |rest| {
+                self.0 = Cursor::new(rest);
+                self.0.read(out)
+            })
+        }
+    }
+
+    #[test]
+    fn an_ogg_song_still_downloading_can_be_moved_in() {
+        let mut file = include_bytes!("../../tests/data/chained.ogg").to_vec();
+        let length = file.len() as u64;
+        let rest = file.split_off(file.len() - 500);
+        let (send, receive) = mpsc::channel();
+        let reader = Mutex::new(Some(Slow(Cursor::new(file), receive)));
+        let open: Opener = Arc::new(move |_| {
+            Ok(shanty_api::MediaResponse {
+                reader: Box::new(lock(&reader).take().expect("opened once")),
+                content_type: "audio/ogg".into(),
+                content_length: Some(length),
+                file_name: None,
+            })
+        });
+        // As when a saved position is returned to.
+        let (mut source, handle) = new(open, 0, 100, 1.0, false, None);
+        take(&mut source, 100);
+        assert!((100..150).contains(&handle.position_ms()), "{}", handle.position_ms());
+        send.send(rest).unwrap();
+        drop(send);
+        handle.seek(50);
+        take(&mut source, 100);
+        assert!((50..100).contains(&handle.position_ms()), "{}", handle.position_ms());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while source.next().is_some() {
+            assert!(Instant::now() < deadline, "it never ended");
+        }
+        assert_eq!((source.rate, handle.failure()), (32_000, None));
+    }
+
+    #[test]
+    fn a_song_still_connecting_can_be_moved_back() {
+        for length_known in [true, false] {
+            let (go, wait) = mpsc::channel::<()>();
+            let wait = Mutex::new(wait);
+            let file = wav(4);
+            let open: Opener = Arc::new(move |_| {
+                let _ = lock(&wait).recv_timeout(Duration::from_secs(10));
+                Ok(shanty_api::MediaResponse {
+                    reader: Box::new(Cursor::new(file.clone())),
+                    content_type: "audio/wav".into(),
+                    content_length: length_known.then_some(file.len() as u64),
+                    file_name: None,
+                })
+            });
+            let (mut source, handle) = new(open, 0, 3000, 1.0, false, None);
+            assert!(handle.connecting() && !handle.seekable());
+            handle.seek(1000);
+            go.send(()).unwrap();
+            take(&mut source, 10);
+            assert!(!handle.connecting());
+            assert!((1000..1100).contains(&handle.position_ms()), "{}", handle.position_ms());
+            // Three of the four seconds are left.
+            let left = take(&mut source, RATE as usize * 5 / 2).len();
+            assert_eq!(left, RATE as usize * 5 / 2);
+        }
     }
 
     #[test]
