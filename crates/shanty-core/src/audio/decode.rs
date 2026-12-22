@@ -222,6 +222,21 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_packet_does_not_end_the_song() {
+        let mut file = include_bytes!("../../tests/data/tone.m4a").to_vec();
+        // One the decoder runs off the end of.
+        file[242..266].fill(0);
+        let length = file.len() as u64;
+        let (buffer, control) = buffer::start(Box::new(Cursor::new(file)), Some(length), false);
+        let mut decoder = Decoder::open(buffer, &control, "audio/mp4").unwrap();
+        let mut blocks = 0;
+        while decoder.next_block().unwrap().is_some() {
+            blocks += 1;
+        }
+        assert!(blocks > 5, "{blocks}");
+    }
+
+    #[test]
     fn an_mp3_with_a_large_picture_in_its_tag_opens() {
         assert_eq!(opens(mp3_with_tag(100)), Ok(()));
         // Symphonia gives up looking for audio after 1 MiB unless it knows how to skip the tag.

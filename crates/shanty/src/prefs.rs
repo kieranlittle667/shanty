@@ -259,7 +259,7 @@ fn choose_player(app: &Rc<App>, players: Vec<Renderer>) {
     let current = app.state.borrow().player.target().map(str::to_owned);
     if players.is_empty() && current.is_none() {
         app.alert(
-            "No players were found. They need to support UPnP or DLNA, be on the same network as this computer,              and be allowed through its firewall.",
+            "No players were found. They need to support UPnP or DLNA, be on the same network as this computer, and be allowed through its firewall.",
         );
         return;
     }

@@ -31,10 +31,12 @@ pub enum Item {
         song: Song,
         current: bool,
     },
-    /// A song in a playlist, with its place counted from 0.
+    /// A song in a playlist or the jukebox, with its place counted from 0.
     Entry {
         song: Song,
         position: usize,
+        /// Whether the jukebox is playing it.
+        playing: bool,
     },
     Genre(Genre),
     Playlist(Playlist),
@@ -183,15 +185,17 @@ impl Item {
                 ])
             }
             Self::Song(s) if numbered => format!("{}{}", number_prefix(s.track), song_label(s)),
+            // Who else is listening, read first.
+            Self::Song(s) if !s.username.is_empty() => format!("{} is playing {}", s.username, song_label(s)),
             Self::Song(s) => song_label(s),
-            Self::Queued { song, current, .. } => {
-                if *current {
+            Self::Queued { song, current: playing, .. } | Self::Entry { song, playing, .. } => {
+                if *playing {
                     format!("Playing: {}", song_label(song))
                 } else {
                     song_label(song)
                 }
             }
-            Self::Played { song, .. } | Self::Entry { song, .. } => song_label(song),
+            Self::Played { song, .. } => song_label(song),
             Self::Genre(g) => join(&[
                 g.value.clone(),
                 plural(g.album_count, "album", "albums"),
@@ -327,5 +331,23 @@ impl Item {
             }
         }
         value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is said about a row mustn't become part of the song, which may be queued or copied.
+    #[test]
+    fn who_is_playing_a_song_is_only_in_its_label() {
+        let song = Song { title: "Tune".into(), username: "sam".into(), ..Song::default() };
+        let row = Item::Song(song.clone());
+        assert_eq!(row.label(false), "sam is playing Tune");
+        assert_eq!(row.song().map(Song::display_title), Some("Tune"));
+        assert_eq!(Item::Queued { key: 1, song: song.clone(), current: false }.label(false), "Tune");
+        let row = Item::Entry { song, position: 0, playing: true };
+        assert_eq!(row.label(false), "Playing: Tune");
+        assert_eq!(row.song().map(Song::display_title), Some("Tune"));
     }
 }

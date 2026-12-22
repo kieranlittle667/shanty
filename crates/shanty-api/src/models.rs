@@ -402,7 +402,7 @@ pub struct RadioStation {
     pub id: String,
     pub name: String,
     pub stream_url: String,
-    #[serde(alias = "homePageUrl")]
+    #[serde(alias = "homepageUrl")]
     pub home_page_url: String,
     pub cover_art: String,
 }
@@ -479,5 +479,13 @@ mod tests {
         assert_eq!(song.id, "42");
         assert_eq!(song.display_title(), "A");
         assert_eq!(song.duration, None);
+    }
+
+    #[test]
+    fn a_station_page_is_found_under_either_spelling() {
+        for name in ["homePageUrl", "homepageUrl"] {
+            let station: RadioStation = serde_json::from_str(&format!(r#"{{"{name}": "https://a.test"}}"#)).unwrap();
+            assert_eq!(station.home_page_url, "https://a.test", "{name}");
+        }
     }
 }
