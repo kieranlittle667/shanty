@@ -30,7 +30,7 @@ use shanty_api::{
 };
 use shanty_core::{
     audio::State as Audio,
-    config::{AuthKind, Server, Settings, Unread},
+    config::{AuthKind, Server, ServerKind, Settings, Unread},
     queue::Repeat,
     secrets,
 };
@@ -40,12 +40,14 @@ use wxdragon::prelude::*;
 use crate::{
     actions::{Action, Menu as MenuName, menu_may_claim},
     commands, dialogs,
+    folders::{self, Library},
     items::Item,
     media::Media,
     playback::{Notice, Player, Playing},
+    source::Source,
     tasks,
     text::{clean, clock, count, join},
-    views::{Loaded, PAGE, View, sections},
+    views::{Loaded, PAGE, View, media_sections, sections},
 };
 
 /// What the main modifier key is called, for spoken hints.
@@ -58,6 +60,8 @@ type MainList = QuietList<String>;
 type MainList = crate::mac_list::MacList;
 
 const TICK_MS: i32 = 250;
+
+const NOT_CONNECTED: &str = "Not connected to a server. Choose one in File, Servers.";
 
 /// Whether a key press goes back: Backspace, or on a Mac Command+Left Bracket as Finder and
 /// browsers there have it.
@@ -93,6 +97,8 @@ pub struct State {
     pub unread: Option<Unread>,
     pub dir: PathBuf,
     pub api: Option<Arc<Subsonic>>,
+    /// The media server in use, in place of `api`.
+    pub media_library: Option<Arc<Library>>,
     pub native: Option<Arc<Native>>,
     pub admin: bool,
     pub player: Player,
@@ -124,6 +130,14 @@ pub struct State {
     pub hotkeys: Option<GlobalHotkeys>,
     /// Stopped before the window goes, since a tick for a destroyed window crashes.
     timer: Option<Timer<Frame>>,
+}
+
+impl State {
+    /// Where music comes from, once connected.
+    pub fn source(&self) -> Option<Source> {
+        let api = self.api.clone().map(Source::Subsonic);
+        api.or_else(|| self.media_library.clone().map(Source::Media))
+    }
 }
 
 pub struct App {
@@ -190,6 +204,17 @@ fn rows(items: Vec<Item>) -> Vec<(String, Item)> {
         .collect()
 }
 
+/// Puts a row that goes up a level above a folder's own rows, so that a folder with one thing in it
+/// has somewhere to arrow to. A folder still opens on the first thing in it.
+fn add_way_up(items: &mut Vec<Item>, select: Select<String>) -> Select<String> {
+    items.insert(0, Item::Up);
+    match select {
+        // The same keys `show_items` will make.
+        Select::Start => rows(items.clone()).get(1).map_or(Select::Start, |(key, _)| Select::Key(key.clone())),
+        other => other,
+    }
+}
+
 /// The key of the row to land on: the one with `key`, or whatever is now at `row` if it has gone.
 fn landing<'a>(rows: &'a [(String, Item)], key: &str, row: usize) -> Option<&'a str> {
     let at = rows.iter().position(|(k, _)| k == key).unwrap_or_else(|| row.min(rows.len().saturating_sub(1)));
@@ -235,6 +260,8 @@ struct Connected {
 /// server then looks unreachable for a few seconds.
 const STARTUP_PATIENCE: Duration = Duration::from_secs(20);
 const RETRY_GAP: Duration = Duration::from_secs(2);
+/// How long to look for a media server that isn't where it was.
+const MEDIA_SEARCH: Duration = Duration::from_secs(5);
 
 /// Asks the server what it is. With `patient`, a network failure is tried again for a while.
 fn reach(api: &Subsonic, patient: bool) -> Result<String, Error> {
@@ -362,6 +389,7 @@ impl App {
                 unread,
                 dir,
                 api: None,
+                media_library: None,
                 native: None,
                 admin: false,
                 player,
@@ -517,11 +545,23 @@ impl App {
 
     /// The server, or a spoken explanation of why there isn't one.
     pub fn api(&self) -> Option<Arc<Subsonic>> {
-        let api = self.state.borrow().api.clone();
+        let (api, media) = {
+            let state = self.state.borrow();
+            (state.api.clone(), state.media_library.is_some())
+        };
         if api.is_none() {
-            self.say("Not connected to a server. Choose one in File, Servers.");
+            self.say(if media { "Media servers don't offer that." } else { NOT_CONNECTED });
         }
         api
+    }
+
+    /// Where music comes from, or a spoken explanation of why there isn't anywhere.
+    pub fn source(&self) -> Option<Source> {
+        let source = self.state.borrow().source();
+        if source.is_none() {
+            self.say(NOT_CONNECTED);
+        }
+        source
     }
 
     pub fn save_settings(&self) {
@@ -576,6 +616,9 @@ impl App {
             let mut state = self.state.borrow_mut();
             state.player.set_server(None);
             state.api = None;
+            if let Some(media) = state.media_library.take() {
+                media.close();
+            }
             state.native = None;
             state.admin = false;
             state.username.clear();
@@ -592,6 +635,10 @@ impl App {
             self.say(&format!("No server yet. Press {COMMAND} Shift N to add one."));
             return;
         };
+        if server.kind == ServerKind::Media {
+            self.connect_media(server, number, unsaved);
+            return;
+        }
         self.say(&format!("Connecting to {}", server.name));
         let app = Rc::clone(self);
         let username = server.username.clone();
@@ -617,12 +664,78 @@ impl App {
         );
     }
 
+    /// Connects to a media server, wherever it is on the network now.
+    fn connect_media(self: &Rc<Self>, server: Server, number: u64, unsaved: Option<Snapshot>) {
+        self.say(&format!("Connecting to {}", server.name));
+        let file = folders::index_file(&self.state.borrow().dir, &server.id);
+        let app = Rc::clone(self);
+        let (id, name, url) = (server.id.clone(), server.name.clone(), server.url.clone());
+        tasks::spawn(
+            move || {
+                if let Some(unsaved) = unsaved {
+                    save_queue_briefly(unsaved);
+                }
+                // Looking for it again takes a few seconds, which is patience enough when starting.
+                let found = folders::reach(&server.url, &server.device, MEDIA_SEARCH)?;
+                let location = found.location.to_string();
+                Library::open(found, file).map(|library| (library, location))
+            },
+            move |result: Result<(Library, String), Error>| {
+                if app.connection.load(Ordering::SeqCst) != number {
+                    return;
+                }
+                match result {
+                    Ok((library, location)) => {
+                        if location != url {
+                            app.server_moved(&id, location);
+                        }
+                        app.media_connected(Arc::new(library), &name, number);
+                    }
+                    Err(error) => app.alert(&format!("Couldn't connect to {name}. {error}")),
+                }
+            },
+        );
+    }
+
+    /// Remembers a media server's new address.
+    fn server_moved(&self, id: &str, location: String) {
+        if let Some(server) = self.state.borrow_mut().settings.servers.iter_mut().find(|s| s.id == id) {
+            server.url = location;
+        }
+        self.save_settings();
+    }
+
+    fn media_connected(self: &Rc<Self>, library: Arc<Library>, name: &str, number: u64) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.player.set_server(Some(Source::Media(Arc::clone(&library))));
+            state.media_library = Some(Arc::clone(&library));
+        }
+        self.rebuild_menus();
+        self.reset_sections();
+        self.say(&format!("Connected to {name}"));
+        // Read quietly, so it is ready before a search or a random album is asked for.
+        if library.is_stale() {
+            let connection = Arc::clone(&self.connection);
+            tasks::spawn(
+                move || library.refresh(),
+                move |result| match result {
+                    Ok(index) => tracing::info!(folders = index.folders(), songs = index.songs(), "read the folders"),
+                    Err(error) if connection.load(Ordering::SeqCst) == number => {
+                        tracing::warn!(%error, "couldn't read the folders");
+                    }
+                    Err(_) => {}
+                },
+            );
+        }
+    }
+
     fn connected(self: &Rc<Self>, connected: Connected, username: String, name: &str, number: u64) {
         let api = Arc::new(connected.api);
         let native = connected.native.map(Arc::new);
         let sync = {
             let mut state = self.state.borrow_mut();
-            state.player.set_server(Some(Arc::clone(&api)));
+            state.player.set_server(Some(Source::Subsonic(Arc::clone(&api))));
             state.api = Some(Arc::clone(&api));
             state.native.clone_from(&native);
             state.admin = connected.admin;
@@ -786,7 +899,7 @@ impl App {
     fn reset_sections(self: &Rc<Self>) {
         let names: Vec<&str> = {
             let mut state = self.state.borrow_mut();
-            let list = sections(state.admin);
+            let list = if state.media_library.is_some() { media_sections() } else { sections(state.admin) };
             state.stacks = list.iter().map(|(_, view)| vec![Page { view: view.clone(), selected: None }]).collect();
             state.section = 0;
             state.sections = list;
@@ -819,6 +932,8 @@ impl App {
             self.sections.set_selection(index as u32, true);
             self.show_section(index);
             self.list.set_focus();
+        } else {
+            self.say(&format!("This server has no {} section.", view.title()));
         }
     }
 
@@ -888,12 +1003,12 @@ impl App {
     pub fn load(self: &Rc<Self>, speak: bool) {
         let view = self.view();
         let library = self.library();
-        let (generation, api, native) = {
+        let (generation, source, native) = {
             let mut state = self.state.borrow_mut();
             state.generation += 1;
             state.offset = 0;
             state.loading_more = false;
-            (state.generation, state.api.clone(), state.native.clone())
+            (state.generation, state.source(), state.native.clone())
         };
         let title = clean(&self.title_of(&view));
         self.heading.set_label(&title.replace('&', "&&"));
@@ -902,7 +1017,7 @@ impl App {
             self.show_items(items, self.saved_selection(), speak);
             return;
         }
-        let Some(api) = api else {
+        let Some(source) = source else {
             self.show_items(vec![Item::Note("Not connected to a server".into())], Select::Start, false);
             return;
         };
@@ -910,7 +1025,7 @@ impl App {
         self.status(&format!("Loading {title}"));
         let app = Rc::clone(self);
         tasks::spawn(
-            move || view.load(&api, native.as_deref(), library.as_deref(), 0),
+            move || source.load(&view, native.as_deref(), library.as_deref(), 0),
             move |result| {
                 if app.state.borrow().generation != generation {
                     return;
@@ -948,6 +1063,15 @@ impl App {
             .map_or(Select::Start, |(key, _)| Select::Key(key))
     }
 
+    /// Whether the list shows a folder that was opened from another list.
+    fn inside_folder(&self) -> bool {
+        let state = self.state.borrow();
+        state.stacks.get(state.section).is_some_and(|stack| {
+            stack.len() > 1
+                && stack.last().is_some_and(|p| matches!(p.view, View::Directory { .. } | View::Indexes { .. }))
+        })
+    }
+
     fn show_loaded(&self, loaded: Loaded, select: Select<String>, speak: bool) {
         let mut items = loaded.items;
         let number = items.len() as i64;
@@ -957,6 +1081,7 @@ impl App {
         if items.is_empty() {
             items.push(Item::Note("Nothing here".into()));
         }
+        let select = if self.inside_folder() { add_way_up(&mut items, select) } else { select };
         self.show_items(items, select, false);
         let title = self.title_of(&self.view());
         let message = format!("{title}, {}", count(number, "item", "items"));
@@ -1012,23 +1137,23 @@ impl App {
     fn load_more(self: &Rc<Self>) {
         let view = self.view();
         let library = self.library();
-        let (generation, api, native, offset) = {
+        let (generation, source, native, offset) = {
             let mut state = self.state.borrow_mut();
             if state.loading_more {
                 return;
             }
             state.loading_more = true;
             state.offset += PAGE;
-            (state.generation, state.api.clone(), state.native.clone(), state.offset)
+            (state.generation, state.source(), state.native.clone(), state.offset)
         };
-        let Some(api) = api else {
+        let Some(source) = source else {
             self.state.borrow_mut().loading_more = false;
             return;
         };
         self.say("Loading more");
         let app = Rc::clone(self);
         tasks::spawn(
-            move || view.load(&api, native.as_deref(), library.as_deref(), offset),
+            move || source.load(&view, native.as_deref(), library.as_deref(), offset),
             move |result| {
                 if app.state.borrow().generation != generation {
                     return;
@@ -1381,6 +1506,7 @@ impl App {
             A::GoPlaylists => self.go_to(&View::Playlists),
             A::ChooseLibrary => self.choose_library(),
             A::Open if matches!(self.selected(), Some((_, Item::More))) => self.load_more(),
+            A::Open if matches!(self.selected(), Some((_, Item::Up))) => self.back(),
             _ => commands::run(self, action),
         }
     }
@@ -1640,5 +1766,16 @@ mod tests {
         assert_eq!(landing(&list(&["a", "c"]), "note:b", 1), Some("note:c"));
         assert_eq!(landing(&list(&["a", "b"]), "note:c", 2), Some("note:b"));
         assert_eq!(landing(&[], "note:c", 2), None);
+    }
+
+    #[test]
+    fn a_folder_opens_on_the_first_thing_in_it_below_the_way_up() {
+        let mut items = vec![Item::Note("only".into())];
+        let select = add_way_up(&mut items, Select::Start);
+        assert!(matches!(items[..], [Item::Up, Item::Note(_)]));
+        assert!(matches!(select, Select::Key(key) if key == "note:only"));
+        // Coming back to a folder keeps the place that was left.
+        let mut items = vec![Item::Note("a".into()), Item::Note("b".into())];
+        assert!(matches!(add_way_up(&mut items, Select::Key("note:b".into())), Select::Key(key) if key == "note:b"));
     }
 }

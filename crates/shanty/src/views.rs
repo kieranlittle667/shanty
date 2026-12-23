@@ -55,6 +55,8 @@ pub enum View {
         query: String,
     },
     Folders,
+    /// Everything a media server lists, not only its folders.
+    WholeServer,
     Indexes {
         folder: String,
     },
@@ -120,6 +122,17 @@ pub fn sections(administrator: bool) -> Vec<(&'static str, View)> {
     list
 }
 
+/// The sections for a media server, which only has files to offer.
+pub fn media_sections() -> Vec<(&'static str, View)> {
+    vec![
+        ("Queue", View::Queue),
+        ("History", View::History),
+        ("Folders", View::Folders),
+        ("Random albums", albums("random")),
+        ("Whole server", View::WholeServer),
+    ]
+}
+
 fn link(title: &str, view: View) -> Item {
     Item::Link { title: title.into(), view }
 }
@@ -179,6 +192,7 @@ impl View {
             Self::Starred => "Starred".into(),
             Self::Search { query } | Self::LegacySearch { query } => format!("Search results for {query}"),
             Self::Folders => "Music folders".into(),
+            Self::WholeServer => "Whole server".into(),
             Self::Indexes { .. } | Self::Directory { .. } => "Folder".into(),
             Self::Radio => "Internet radio".into(),
             Self::Podcasts => "Podcasts".into(),
@@ -231,6 +245,8 @@ impl View {
         match self {
             // Filled by the window.
             Self::Queue | Self::History => all(Vec::new()),
+            // Only a media server has this.
+            Self::WholeServer => Err(Error::NotSupported),
             Self::Artists => all(api.get_artists(library)?.into_iter().map(Item::Artist).collect()),
             Self::Artist { id, name } => {
                 let artist = api.get_artist(id)?;

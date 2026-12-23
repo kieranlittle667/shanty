@@ -2644,7 +2644,7 @@ dependencies = [
 
 [[package]]
 name = "shanty"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "doorbell",
  "getrandom 0.4.3",
@@ -2664,13 +2664,14 @@ dependencies = [
  "shipfitter",
  "souvlaki",
  "tracing",
+ "url",
  "wx-utils",
  "wxdragon",
 ]
 
 [[package]]
 name = "shanty-api"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "getrandom 0.4.3",
  "md-5",
@@ -2683,7 +2684,7 @@ dependencies = [
 
 [[package]]
 name = "shanty-core"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "ebur128",
  "getrandom 0.4.3",
@@ -2701,7 +2702,7 @@ dependencies = [
 
 [[package]]
 name = "shanty-upnp"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "getrandom 0.4.3",
  "if-addrs",

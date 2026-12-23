@@ -17,7 +17,7 @@ use std::{
 
 use url::Url;
 
-use crate::{Renderer, is_local};
+use crate::{MediaServer, Renderer, Result, device::TIMEOUT, is_local};
 
 const MAX_PLAYERS: usize = 64;
 /// The address searches go to.
@@ -25,13 +25,31 @@ const GROUP: ([u8; 4], u16) = ([239, 255, 255, 250], 1900);
 /// Reaches the players that also listen for a broadcast search, such as Sonos.
 const BROADCAST: ([u8; 4], u16) = ([255, 255, 255, 255], 1900);
 /// Where Sonos and HEOS (Denon and Marantz) players keep their descriptions.
-const KNOWN_DESCRIPTIONS: [(u16, &str); 2] =
-    [(1400, "/xml/device_description.xml"), (60006, "/upnp/desc/aios_device/aios_device.xml")];
+const KNOWN_PLAYERS: Kind = Kind {
+    name: "urn:schemas-upnp-org:device:MediaRenderer:1",
+    descriptions: &[(1400, "/xml/device_description.xml"), (60006, "/upnp/desc/aios_device/aios_device.xml")],
+};
+/// Where Synology and MiniDLNA media servers keep theirs.
+const KNOWN_SERVERS: Kind = Kind {
+    name: "urn:schemas-upnp-org:device:MediaServer:1",
+    descriptions: &[(50001, "/desc/device.xml"), (8200, "/rootDesc.xml")],
+};
 const PROBES_AT_ONCE: usize = 256;
 /// Long enough for a lost connection request to be sent again.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 /// How long a multicast search has to be answered before players are asked directly.
 const MULTICAST_PATIENCE: Duration = Duration::from_millis(2500);
+
+/// What is searched for.
+#[derive(Clone, Copy)]
+struct Kind {
+    name: &'static str,
+    /// The usual ports and paths of descriptions, for asking directly.
+    descriptions: &'static [(u16, &'static str)],
+}
+
+/// Reads the description at an address, giving up after a time if nothing is listening.
+type ReadDescription<T> = fn(&Url, Duration) -> Result<T>;
 
 /// The addresses of this computer on home or office networks. A search is sent from each, since
 /// one sent from no address in particular leaves by whichever network the system prefers, which
@@ -51,8 +69,8 @@ fn own_addresses() -> Vec<Ipv4Addr> {
 }
 
 /// Where players say their description is, from answers that came from the local network, and the
-/// players that had to be asked directly.
-fn search(wait: Duration) -> (Vec<Url>, Vec<Renderer>) {
+/// devices that had to be asked directly.
+fn search<T: Send + 'static>(wait: Duration, kind: Kind, read: ReadDescription<T>) -> (Vec<Url>, Vec<T>) {
     let addresses = own_addresses();
     let from = if addresses.is_empty() { vec![Ipv4Addr::UNSPECIFIED] } else { addresses.clone() };
     // Set once another computer answers a multicast search.
@@ -64,7 +82,7 @@ fn search(wait: Duration) -> (Vec<Url>, Vec<Renderer>) {
             // A player on this computer hears multicast even when nothing else can.
             let heard = (to == GROUP).then(|| (Arc::clone(&multicast_works), addresses.clone()));
             thread::spawn(move || {
-                search_from(own, SocketAddr::from(to), wait, |answered| {
+                search_from(own, SocketAddr::from(to), kind.name, wait, |answered| {
                     if let Some((works, own)) = &heard
                         && !own.iter().any(|&a| answered == IpAddr::V4(a))
                     {
@@ -82,10 +100,10 @@ fn search(wait: Duration) -> (Vec<Url>, Vec<Renderer>) {
         let targets: Vec<_> = addresses
             .iter()
             .flat_map(|&own| neighbours(own))
-            .flat_map(|host| KNOWN_DESCRIPTIONS.map(|(port, path)| format!("http://{host}:{port}{path}")))
+            .flat_map(|host| kind.descriptions.iter().map(move |(port, path)| format!("http://{host}:{port}{path}")))
             .filter_map(|address| Url::parse(&address).ok())
             .collect();
-        probe(&targets)
+        probe(&targets, read)
     });
     let mut found: Vec<Url> = Vec::new();
     let answers = searches.into_iter().filter_map(|t| t.join().ok()).flatten();
@@ -104,8 +122,8 @@ fn neighbours(own: Ipv4Addr) -> impl Iterator<Item = Ipv4Addr> {
     last.filter(move |&n| n != d).map(move |n| Ipv4Addr::new(a, b, c, n))
 }
 
-/// The players that describe themselves at any of these addresses.
-fn probe(targets: &[Url]) -> Vec<Renderer> {
+/// The devices that describe themselves at any of these addresses.
+fn probe<T: Send>(targets: &[Url], read: ReadDescription<T>) -> Vec<T> {
     let next = AtomicUsize::new(0);
     thread::scope(|scope| {
         let workers: Vec<_> = (0..PROBES_AT_ONCE.min(targets.len()))
@@ -113,7 +131,7 @@ fn probe(targets: &[Url]) -> Vec<Renderer> {
                 scope.spawn(|| {
                     let mut found = Vec::new();
                     while let Some(url) = targets.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        found.extend(Renderer::from_location_within(url, PROBE_TIMEOUT).ok());
+                        found.extend(read(url, PROBE_TIMEOUT).ok());
                     }
                     found
                 })
@@ -123,7 +141,7 @@ fn probe(targets: &[Url]) -> Vec<Renderer> {
     })
 }
 
-fn search_from(own: Ipv4Addr, to: SocketAddr, wait: Duration, heard: impl Fn(IpAddr)) -> Vec<Url> {
+fn search_from(own: Ipv4Addr, to: SocketAddr, kind: &str, wait: Duration, heard: impl Fn(IpAddr)) -> Vec<Url> {
     let Ok(socket) = UdpSocket::bind(SocketAddr::from((own, 0))) else {
         return Vec::new();
     };
@@ -131,7 +149,7 @@ fn search_from(own: Ipv4Addr, to: SocketAddr, wait: Duration, heard: impl Fn(IpA
     let _ = socket.set_broadcast(true);
     let search = format!(
         "M-SEARCH * HTTP/1.1\r\nHOST: {to}\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n\
-         ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\nUSER-AGENT: Shanty UPnP/1.1\r\n\r\n"
+         ST: {kind}\r\nUSER-AGENT: Shanty UPnP/1.1\r\n\r\n"
     );
     let start = Instant::now();
     let end = start + wait;
@@ -166,29 +184,39 @@ fn search_from(own: Ipv4Addr, to: SocketAddr, wait: Duration, heard: impl Fn(IpA
     found
 }
 
-/// The media renderers on the local network, found within `wait`. A player that doesn't describe
+/// Everything of a kind on the local network, found within `wait`. A device that doesn't describe
 /// itself properly, or isn't on the local network, is left out.
-pub fn discover(wait: Duration) -> Vec<Renderer> {
-    let (locations, asked) = search(wait);
+fn find<T: Send + 'static>(wait: Duration, kind: Kind, read: ReadDescription<T>) -> Vec<T> {
+    let (locations, asked) = search(wait, kind, read);
     let searches: Vec<_> = locations
         .into_iter()
         .map(|location| {
-            thread::spawn(move || match Renderer::from_location(&location) {
-                Ok(renderer) => Some(renderer),
-                Err(error) => {
-                    tracing::debug!(%error, "ignoring a device");
-                    None
-                }
+            thread::spawn(move || {
+                read(&location, TIMEOUT).inspect_err(|error| tracing::debug!(%error, "ignoring a device")).ok()
             })
         })
         .collect();
-    let mut renderers: Vec<Renderer> = searches.into_iter().filter_map(|t| t.join().ok().flatten()).collect();
-    renderers.extend(asked);
+    let mut found: Vec<T> = searches.into_iter().filter_map(|t| t.join().ok().flatten()).collect();
+    found.extend(asked);
+    found
+}
+
+/// The media renderers on the local network, found within `wait`.
+pub fn discover(wait: Duration) -> Vec<Renderer> {
+    let mut renderers = find(wait, KNOWN_PLAYERS, Renderer::from_location_within);
     // One device can answer on several addresses.
     renderers.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
     renderers.dedup_by(|a, b| a.id == b.id);
     leave_out_hidden(&mut renderers);
     renderers
+}
+
+/// The media servers on the local network, found within `wait`.
+pub fn discover_servers(wait: Duration) -> Vec<MediaServer> {
+    let mut servers = find(wait, KNOWN_SERVERS, MediaServer::from_location_within);
+    servers.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
+    servers.dedup_by(|a, b| a.id == b.id);
+    servers
 }
 
 /// Takes out Sonos speakers that are part of another, such as the second of a stereo pair, which
@@ -226,7 +254,7 @@ mod tests {
         let fake = Fake::start(Config { supports_next: true, play_ms: 100 });
         let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let nothing = Url::parse(&format!("http://{closed}/description.xml")).unwrap();
-        let found = probe(&[nothing, fake.location.clone()]);
+        let found = probe(&[nothing, fake.location.clone()], Renderer::from_location_within);
         assert_eq!(found.len(), 1);
         assert!(found[0].name.starts_with("Fake player"));
     }

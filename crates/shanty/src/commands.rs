@@ -3,7 +3,7 @@
 use std::{path::PathBuf, rc::Rc, sync::Arc, sync::atomic::Ordering};
 
 use serde_json::{Value, json};
-use shanty_api::{Error, Result, Subsonic, models::Song, native::Native, safe_web_link};
+use shanty_api::{AlbumQuery, Error, Result, Subsonic, models::Song, native::Native, safe_web_link};
 use shanty_core::{files, queue::sample};
 use wxdragon::prelude::*;
 
@@ -11,15 +11,42 @@ use crate::{
     actions::Action,
     app::{App, State},
     dialogs::{self, check, form, text},
+    folders,
     items::{Item, field, record_id},
+    source::Source,
     tasks,
     text::{clean, count, details, join, parse_clock, strip_html},
     views::{View, songs_of},
 };
 
+/// Whether a command only needs the songs themselves, which is all a media server has. The rest are
+/// for things a Subsonic server keeps, such as stars and playlists.
+fn for_files(action: Action) -> bool {
+    use Action as A;
+    matches!(
+        action,
+        A::Open
+            | A::PlayNow
+            | A::PlayShuffled
+            | A::PlayNext
+            | A::AddToQueue
+            | A::MixIn
+            | A::CopySongs
+            | A::PasteSongs
+            | A::Download
+            | A::Properties
+            | A::Delete
+            | A::MoveUp
+            | A::MoveDown
+    )
+}
+
 /// Whether a command makes sense for a row, which is what the context menu lists.
 pub fn applies(action: Action, item: &Item, view: &View, state: &State) -> bool {
     use Action as A;
+    if state.media_library.is_some() && !for_files(action) {
+        return false;
+    }
     let native = state.native.is_some();
     let api = state.api.as_deref();
     let supports = |name: &str| api.is_some_and(|a| a.supports(name));
@@ -56,7 +83,7 @@ pub fn applies(action: Action, item: &Item, view: &View, state: &State) -> bool 
         A::Share => {
             matches!(item, Item::Album(_) | Item::Playlist(_)) || (is_song && !matches!(item, Item::Episode(_)))
         }
-        A::Properties => !matches!(item, Item::Note(_) | Item::Link { .. } | Item::More),
+        A::Properties => !matches!(item, Item::Note(_) | Item::Link { .. } | Item::Up | Item::More),
         A::AboutItem => is_song || matches!(item, Item::Artist(_) | Item::Album(_)),
         A::Edit => {
             matches!(item, Item::Playlist(p) if !p.readonly || native)
@@ -208,6 +235,11 @@ pub fn run(app: &Rc<App>, action: Action) {
     // Commands that don't need a selected row.
     match action {
         A::Servers => return crate::servers::manage(app),
+        A::SwitchServer => return crate::servers::switch(app),
+        A::PlayRandomAlbum => return play_random_album(app),
+        A::ServerInfo | A::ScanLibrary | A::FullScan if app.state.borrow().media_library.is_some() => {
+            return media_server_command(app, action);
+        }
         A::Settings => return crate::prefs::settings(app),
         A::Shortcuts => return crate::prefs::shortcuts(app),
         A::OutputDevice => return crate::prefs::output_device(app),
@@ -378,7 +410,7 @@ fn open(app: &Rc<App>, item: &Item) {
         }
         Item::Chat(m) => dialogs::show_text(&app.frame, &clean(&m.username), &clean(&m.message)),
         Item::Share(_) | Item::User(_) | Item::Record { .. } => properties(app, item),
-        Item::More | Item::Note(_) => {}
+        Item::Up | Item::More | Item::Note(_) => {}
     }
 }
 
@@ -451,13 +483,13 @@ fn play_now(app: &Rc<App>, item: &Item) {
             start_playing(app, vec![episode.clone()], Some(0));
         }
         _ => {
-            let Some(api) = app.api() else { return };
+            let Some(source) = app.source() else { return };
             let item = item.clone();
             let library = app.library();
             background(
                 app,
                 "Fetching songs",
-                move || songs_of(&item, &api, library.as_deref()),
+                move || source.songs_of(&item, library.as_deref()),
                 |app, songs| {
                     if songs.is_empty() {
                         app.say("There are no songs there.");
@@ -494,10 +526,10 @@ fn play_shuffled(app: &Rc<App>, item: &Item) {
         start_shuffled(app, songs);
         return;
     }
-    let Some(api) = app.api() else { return };
+    let Some(source) = app.source() else { return };
     let item = item.clone();
     let library = app.library();
-    background(app, "Fetching songs", move || songs_of(&item, &api, library.as_deref()), start_shuffled);
+    background(app, "Fetching songs", move || source.songs_of(&item, library.as_deref()), start_shuffled);
 }
 
 fn start_shuffled(app: &Rc<App>, songs: Vec<Song>) {
@@ -520,6 +552,64 @@ fn start_shuffled(app: &Rc<App>, songs: Vec<Song>) {
     }
 }
 
+fn play_random_album(app: &Rc<App>) {
+    let Some(source) = app.source() else { return };
+    let library = app.library();
+    background(
+        app,
+        "Choosing an album",
+        move || match source {
+            Source::Media(media) => media.random_album(),
+            Source::Subsonic(api) => {
+                let query =
+                    AlbumQuery { kind: "random".into(), size: 1, music_folder: library, ..AlbumQuery::default() };
+                let list = match api.get_album_list2(&query) {
+                    Err(Error::NotSupported) => api.get_album_list(&query)?,
+                    other => other?,
+                };
+                let Some(album) = list.into_iter().next() else { return Ok(None) };
+                let name = join(&[album.display_name().to_owned(), album.performer().to_owned()]);
+                Ok(Some((name, api.get_album(&album.id)?.song)))
+            }
+        },
+        |app, album| match album {
+            Some((name, songs)) if !songs.is_empty() => {
+                let number = songs.len() as i64;
+                start_playing(app, songs, None);
+                app.say(&format!("Playing {name}, {}", count(number, "song", "songs")));
+            }
+            _ => app.say("There are no albums to choose from."),
+        },
+    );
+}
+
+/// The commands of the Server menu that a media server has an answer to.
+fn media_server_command(app: &Rc<App>, action: Action) {
+    let (media, server) = {
+        let state = app.state.borrow();
+        (state.media_library.clone(), state.settings.active().cloned())
+    };
+    let (Some(media), Some(server)) = (media, server) else { return };
+    let ask_again = action != Action::ServerInfo;
+    if ask_again {
+        app.say("Reading the server's folders. This can take a minute or two.");
+    }
+    background(
+        app,
+        "Reading the folders",
+        move || if ask_again { media.refresh() } else { media.index() },
+        move |app, index| {
+            let size = folders::size_of(&index);
+            if ask_again {
+                app.say(&format!("Finished reading {size}"));
+            } else {
+                let text = format!("Name: {}\nType: media server\nAddress: {}\nMusic: {size}", server.name, server.url);
+                dialogs::show_text(&app.frame, "Server information", &text);
+            }
+        },
+    );
+}
+
 fn start_playing(app: &Rc<App>, songs: Vec<Song>, start: Option<usize>) {
     {
         let state = &mut *app.state.borrow_mut();
@@ -533,13 +623,13 @@ fn enqueue(app: &Rc<App>, item: &Item, next: bool) {
     if not_downloaded(app, item) {
         return;
     }
-    let Some(api) = app.api() else { return };
+    let Some(source) = app.source() else { return };
     let item = item.clone();
     let library = app.library();
     background(
         app,
         "Fetching songs",
-        move || songs_of(&item, &api, library.as_deref()),
+        move || source.songs_of(&item, library.as_deref()),
         move |app, songs| {
             if songs.is_empty() {
                 app.say("There are no songs there.");
@@ -567,7 +657,7 @@ fn mix_into_queue(app: &Rc<App>, item: &Item) {
     if not_downloaded(app, item) {
         return;
     }
-    let Some(api) = app.api() else { return };
+    let Some(source) = app.source() else { return };
     let Some(answers) =
         form(&app.frame, "Mix into the queue", vec![text("&Songs to mix in (0 for all of them)", "10")])
     else {
@@ -583,7 +673,7 @@ fn mix_into_queue(app: &Rc<App>, item: &Item) {
     background(
         app,
         "Fetching songs",
-        move || songs_of(&item, &api, library.as_deref()),
+        move || source.songs_of(&item, library.as_deref()),
         move |app, songs| {
             if songs.is_empty() {
                 app.say("There are no songs there.");
@@ -752,11 +842,11 @@ fn search(app: &Rc<App>) {
         }
         return;
     }
-    let Some(answers) = form(
-        &app.frame,
-        "Search",
-        vec![text("&Search for", ""), check("Search song &titles only, the old way", false)],
-    ) else {
+    let mut fields = vec![text("&Search for", "")];
+    if app.state.borrow().media_library.is_none() {
+        fields.push(check("Search song &titles only, the old way", false));
+    }
+    let Some(answers) = form(&app.frame, "Search", fields) else {
         return;
     };
     let query = answers.trimmed(0);
@@ -767,6 +857,9 @@ fn search(app: &Rc<App>) {
 }
 
 fn filter_years(app: &Rc<App>) {
+    if app.api().is_none() {
+        return;
+    }
     let Some(answers) = form(&app.frame, "Albums by year", vec![text("&From year", "1970"), text("&To year", "1979")])
     else {
         return;
@@ -889,13 +982,13 @@ fn add_to_playlist(app: &Rc<App>, item: &Item) {
 
 /// Remembers a row's songs, to be pasted into the queue or a playlist.
 fn copy_songs(app: &Rc<App>, item: &Item) {
-    let Some(api) = app.api() else { return };
+    let Some(source) = app.source() else { return };
     let item = item.clone();
     let library = app.library();
     background(
         app,
         "Fetching songs",
-        move || songs_of(&item, &api, library.as_deref()),
+        move || source.songs_of(&item, library.as_deref()),
         |app, songs| {
             if songs.is_empty() {
                 app.say("There are no songs there.");
@@ -1198,7 +1291,7 @@ fn cancel_downloads(app: &Rc<App>) {
 }
 
 fn download(app: &Rc<App>, item: &Item) {
-    let Some(api) = app.api() else { return };
+    let Some(source) = app.source() else { return };
     let Some(folder) = download_folder(app) else {
         app.alert("Choose a download folder in Settings.");
         return;
@@ -1207,6 +1300,7 @@ fn download(app: &Rc<App>, item: &Item) {
     if let Item::Episode(e) = item
         && !e.is_downloaded()
     {
+        let Some(api) = app.api() else { return };
         let id = e.id.clone();
         change(app, "Asking the server to fetch the episode", "The server is fetching the episode", move || {
             api.download_podcast_episode(&id)
@@ -1220,13 +1314,12 @@ fn download(app: &Rc<App>, item: &Item) {
     let app = Rc::clone(app);
     tasks::spawn(
         move || -> std::result::Result<(usize, PathBuf), String> {
-            let songs = songs_of(&item, &api, library.as_deref()).map_err(|e| e.to_string())?;
+            let songs = source.songs_of(&item, library.as_deref()).map_err(|e| e.to_string())?;
             for song in &songs {
                 if cancel.load(Ordering::Relaxed) {
                     return Err("Cancelled".into());
                 }
-                let id = if song.stream_id.is_empty() { &song.id } else { &song.stream_id };
-                let response = api.download(id).map_err(|e| e.to_string())?;
+                let response = source.download(song).map_err(|e| e.to_string())?;
                 let name = response
                     .file_name
                     .clone()

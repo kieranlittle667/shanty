@@ -13,6 +13,9 @@ pub fn mime_for(suffix: &str) -> &'static str {
         "wav" => "audio/wav",
         "aif" | "aiff" => "audio/aiff",
         "mka" => "audio/x-matroska",
+        "wma" => "audio/x-ms-wma",
+        "dsf" => "audio/x-dsf",
+        "dff" => "audio/x-dff",
         _ => "application/octet-stream",
     }
 }

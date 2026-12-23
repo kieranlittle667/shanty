@@ -1,4 +1,6 @@
-//! Playing on other devices: UPnP and DLNA media renderers, which include HEOS, MusicCast and
+//! Playing on other devices, and browsing media servers.
+//!
+//! Players are UPnP and DLNA media renderers, which include HEOS, MusicCast and
 //! most network speakers and televisions.
 //!
 //! A renderer plays audio it fetches itself from an address it is given. So [`Relay`] serves each
@@ -7,12 +9,14 @@
 //!
 //! Everything here is blocking, and only talks to addresses on the local network.
 
+mod device;
 mod didl;
 mod error;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 mod relay;
 mod renderer;
+mod server;
 mod ssdp;
 mod xml;
 
@@ -20,7 +24,8 @@ pub use didl::{Metadata, mime_for, stream_type};
 pub use error::{Error, Result};
 pub use relay::{Body, Open, Relay};
 pub use renderer::{Position, Renderer, TransportState, format_time, parse_time};
-pub use ssdp::discover;
+pub use server::{Container, Entry, MediaItem, MediaServer, Page, Resource, Stream};
+pub use ssdp::{discover, discover_servers};
 
 use std::net::IpAddr;
 

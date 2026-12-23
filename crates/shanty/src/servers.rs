@@ -1,27 +1,70 @@
 //! Adding, changing and choosing servers. Passwords and keys go to the system's credential
 //! store, never into the settings file.
 
-use std::rc::Rc;
+use std::{fs, rc::Rc, time::Duration};
 
 use shanty_api::{ServerUrl, native::Native};
 use shanty_core::{
-    config::{AuthKind, Server, new_id},
+    config::{AuthKind, Server, ServerKind, new_id},
     secrets,
 };
+use shanty_upnp::MediaServer;
 
 use crate::{
     admin::auth_choice,
     app::App,
     commands::background,
     dialogs::{self, check, form, secret, text},
+    folders, tasks,
     text::clean,
 };
 
-pub fn manage(app: &Rc<App>) {
-    let (servers, active) = {
-        let state = app.state.borrow();
-        (state.settings.servers.clone(), state.settings.active().map(|s| s.id.clone()))
+/// How long to look for media servers.
+const SEARCH: Duration = Duration::from_secs(4);
+
+/// The saved servers, and the id of the one in use.
+fn saved(app: &App) -> (Vec<Server>, Option<String>) {
+    let state = app.state.borrow();
+    (state.settings.servers.clone(), state.settings.active().map(|s| s.id.clone()))
+}
+
+fn use_server(app: &Rc<App>, id: String) {
+    app.state.borrow_mut().settings.active_server = id;
+    app.save_settings();
+    app.connect();
+}
+
+/// Goes straight to another server, without the other things that can be done with one.
+pub fn switch(app: &Rc<App>) {
+    let (servers, active) = saved(app);
+    if servers.len() < 2 {
+        app.say("There is no other server to switch to. Add one in File, Servers.");
+        return;
+    }
+    let current = servers.iter().position(|s| Some(&s.id) == active.as_ref());
+    let names: Vec<String> = servers
+        .iter()
+        .enumerate()
+        .map(|(at, s)| {
+            let kind = if s.kind == ServerKind::Media { ", media server" } else { "" };
+            let mark = if Some(at) == current { ", in use" } else { "" };
+            clean(&format!("{}{kind}{mark}", s.name))
+        })
+        .collect();
+    // On the next one, so that with two servers Enter is all it takes.
+    let selected = current.map_or(0, |at| (at + 1) % servers.len());
+    let Some(chosen) = dialogs::choose(&app.frame, "Switch server", "&Server", &names, selected) else {
+        return;
     };
+    if Some(chosen) == current && app.state.borrow().source().is_some() {
+        app.say(&format!("Already using {}", servers[chosen].name));
+        return;
+    }
+    use_server(app, servers[chosen].id.clone());
+}
+
+pub fn manage(app: &Rc<App>) {
+    let (servers, active) = saved(app);
     if servers.is_empty() {
         add_menu(app);
         return;
@@ -45,10 +88,9 @@ pub fn manage(app: &Rc<App>) {
     let options = ["Connect", "Edit…", "Remove"].map(str::to_owned);
     match dialogs::choose(&app.frame, &clean(&server.name), "What to do", &options, 0) {
         Some(0) => {
-            app.state.borrow_mut().settings.active_server = server.id;
-            app.save_settings();
-            app.connect();
+            use_server(app, server.id);
         }
+        Some(1) if server.kind == ServerKind::Media => rename(app, &server),
         Some(1) => edit(app, Some(server)),
         Some(2) => remove(app, &server),
         _ => {}
@@ -56,12 +98,61 @@ pub fn manage(app: &Rc<App>) {
 }
 
 fn add_menu(app: &Rc<App>) {
-    let options = ["Sign in to a server…", "Set up a brand new Navidrome server…"].map(str::to_owned);
+    let options = [
+        "Sign in to a server…",
+        "Find a media server on this network (UPnP or DLNA)…",
+        "Set up a brand new Navidrome server…",
+    ]
+    .map(str::to_owned);
     match dialogs::choose(&app.frame, "Add a server", "What to do", &options, 0) {
         Some(0) => edit(app, None),
-        Some(1) => first_admin(app),
+        Some(1) => find_media_servers(app),
+        Some(2) => first_admin(app),
         _ => {}
     }
+}
+
+fn find_media_servers(app: &Rc<App>) {
+    app.say("Looking for media servers on your network…");
+    let app = Rc::clone(app);
+    tasks::spawn(|| shanty_upnp::discover_servers(SEARCH), move |found| choose_media_server(&app, &found));
+}
+
+fn choose_media_server(app: &Rc<App>, found: &[MediaServer]) {
+    if found.is_empty() {
+        app.alert(
+            "No media servers were found. They need to support UPnP or DLNA, be switched on in the device's settings, and be on the same network as this computer.",
+        );
+        return;
+    }
+    let names: Vec<String> = found.iter().map(|s| clean(&format!("{}, {}", s.name, s.address))).collect();
+    let Some(chosen) = dialogs::choose(&app.frame, "Add a media server", "&Media servers", &names, 0) else {
+        return;
+    };
+    let found = &found[chosen];
+    // Added before, perhaps at another address.
+    let known = saved(app).0.into_iter().find(|s| s.kind == ServerKind::Media && s.device == found.id);
+    let mut server = known.unwrap_or_else(|| Server {
+        id: new_id(),
+        kind: ServerKind::Media,
+        name: clean(&found.name),
+        device: found.id.clone(),
+        ..Server::default()
+    });
+    server.url = found.location.to_string();
+    store(app, server);
+}
+
+/// A media server has nothing to change but what it is called.
+fn rename(app: &Rc<App>, server: &Server) {
+    let Some(name) = dialogs::ask_text(&app.frame, "Edit media server", "&Name for this server", &server.name) else {
+        return;
+    };
+    if let Some(slot) = app.state.borrow_mut().settings.servers.iter_mut().find(|s| s.id == server.id) {
+        slot.name = name;
+    }
+    app.save_settings();
+    app.say("Server renamed");
 }
 
 fn remove(app: &Rc<App>, server: &Server) {
@@ -69,7 +160,11 @@ fn remove(app: &Rc<App>, server: &Server) {
     if !dialogs::confirm(&app.frame, clean(&question), "Shanty") {
         return;
     }
-    if let Err(error) = secrets::forget(&server.id) {
+    if server.kind == ServerKind::Media {
+        let index = folders::index_file(&app.state.borrow().dir, &server.id);
+        // There may not be one yet.
+        let _ = fs::remove_file(index);
+    } else if let Err(error) = secrets::forget(&server.id) {
         app.alert(&format!("Couldn't remove the saved password: {error}"));
     }
     let was_active = {
@@ -203,7 +298,7 @@ fn first_admin(app: &Rc<App>) {
         username: username.clone(),
         auth: AuthKind::Token,
         allow_insecure: answers.checked(4),
-        library: String::new(),
+        ..Server::default()
     };
     let id = server.id.clone();
     background(
