@@ -2664,6 +2664,7 @@ dependencies = [
  "shipfitter",
  "souvlaki",
  "tracing",
+ "url",
  "wx-utils",
  "wxdragon",
 ]

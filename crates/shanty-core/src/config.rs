@@ -22,13 +22,28 @@ pub enum AuthKind {
     LegacyPassword,
 }
 
+/// What a server speaks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ServerKind {
+    /// Navidrome and others with the Subsonic API, signed in to.
+    #[default]
+    Subsonic,
+    /// A UPnP or DLNA media server on the local network, which has no sign-in.
+    Media,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Server {
+    pub kind: ServerKind,
     /// A random id, which names the server's secret in the keychain.
     pub id: String,
     pub name: String,
+    /// For a media server, where its description was last found.
     pub url: String,
+    /// A media server's own unique name, to find it by if its address changes.
+    pub device: String,
     pub username: String,
     pub auth: AuthKind,
     /// Allow plain `http` to another computer.
@@ -237,6 +252,16 @@ pub fn new_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn servers_saved_before_media_servers_are_still_signed_in_to() {
+        let old = r#"{"servers":[{"id":"a","name":"Home","url":"https://music.example","username":"sam"}]}"#;
+        let settings: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!(settings.servers[0].kind, ServerKind::Subsonic);
+        let media = Server { kind: ServerKind::Media, device: "uuid:1".into(), ..Server::default() };
+        let saved = serde_json::to_string(&media).unwrap();
+        assert_eq!(serde_json::from_str::<Server>(&saved).unwrap(), media);
+    }
 
     #[test]
     fn settings_round_trip_and_hold_no_secrets() {

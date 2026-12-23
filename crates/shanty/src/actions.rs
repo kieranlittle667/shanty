@@ -61,6 +61,7 @@ impl Menu {
 
 actions! {
     Servers = File, "&Servers…", "Ctrl+Shift+N";
+    SwitchServer = File, "S&witch server…", "Ctrl+Shift+E";
     Settings = File, "&Settings…", "Ctrl+,";
     Shortcuts = File, "&Keyboard shortcuts…", "";
     OutputDevice = File, "Sound &output…", "";
@@ -81,6 +82,7 @@ actions! {
     Repeat = Playback, "R&epeat", "Ctrl+R";
     SpeakTrack = Playback, "Say &what is playing", "Ctrl+I";
     SpeakTime = Playback, "Say the &time", "Ctrl+T";
+    PlayRandomAlbum = Playback, "Play a rand&om album", "Ctrl+Shift+Y";
     Lyrics = Playback, "&Lyrics…", "Ctrl+L";
     BookmarkHere = Playback, "Bookmar&k this position…", "Ctrl+B";
     PlayOn = Playback, "Play on &another device…", "Ctrl+Shift+O";

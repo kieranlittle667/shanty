@@ -6,6 +6,7 @@ Shanty is an accessible music player for Navidrome and other Subsonic and OpenSu
 
 - [Getting started](#getting-started)
 - [Server settings](#server-settings)
+- [Media servers](#media-servers)
 - [Main window](#main-window)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Playing music](#playing-music)
@@ -54,7 +55,45 @@ Your password or key is kept by the operating system: Windows Credential Manager
 
 You can add several servers. Press Ctrl+Shift+N, select a saved server, then choose Connect, Edit or Remove. Removing a server from Shanty does not delete anything on the server.
 
+### Switching between servers
+
+1. Press Ctrl+Shift+E (Command+Shift+E on Mac), or open File > Switch server.
+2. Choose a server and press Enter. The list starts on the server after the one in use, so with two servers you only need to press Enter.
+
+Switching stops the music and clears the queue. If **Keep the queue on the server** is on in Settings, a Navidrome or Subsonic queue comes back when you return to that server. A media server can't keep a queue.
+
+### New Navidrome servers
+
 For a new Navidrome installation with no users, choose **Set up a brand new Navidrome server** to create its administrator.
+
+## Media servers
+
+Shanty can browse a UPnP or DLNA media server on your network by folder, such as Media Server on a Synology NAS. This helps when tags are wrong or missing, as an album stays together if its files are in one folder.
+
+To add one:
+
+1. Press Ctrl+Shift+N (Command+Shift+N on Mac). Choose **Add a server** if you already have one.
+2. Choose **Find a media server on this network**. Shanty looks for a few seconds.
+3. Choose the server and press Enter. There is no sign-in.
+
+The sections are:
+
+* **Queue** and **History**, as for other servers.
+* **Folders**: your music folders. Press Enter to open a folder and Backspace to go back. Press Ctrl+Enter on a folder to play everything in it, including the folders inside it.
+* **Random albums**: up to 50 albums picked at random. Press F5 for another 50.
+* **Whole server**: everything the server lists, such as its own lists of artists and genres.
+
+You can play on this computer or [on another device](#playing-on-other-devices), and use the queue, shuffle, downloads and Mix into the queue as usual.
+
+Search (Ctrl+F) finds folders by name and songs by title, artist or album. Media servers can't search or pick at random themselves, so Shanty reads the folders when you first connect and again once a day. It takes about half a minute for 50,000 songs on a wired network. To read them again after adding music, choose Server > Scan the library.
+
+For random albums, an album is a folder with at least three songs and no other albums inside it. Folders named CD1, Disc 2 and so on count as part of the album they're in.
+
+Limitations:
+
+* Stars, ratings, playlists, lyrics, scrobbling and cover art aren't available.
+* Shanty plays the original files, as a media server can't convert them. A format it can't play, such as WMA, may still work on another device.
+* Folders, Random albums and Search need a server that has a list of folders, with "folder" in its name. Otherwise, Folders shows everything the server lists, and the other two don't work.
 
 ## Main window
 
@@ -95,6 +134,7 @@ These are the default shortcuts. Change them from File > Keyboard shortcuts. On 
 | Albums | Ctrl+Shift+U | Command+Shift+U |
 | Playlists | Ctrl+Shift+P | Command+Shift+P |
 | Choose a library | Ctrl+Shift+F | Command+Shift+F |
+| Switch server | Ctrl+Shift+E | Command+Shift+E |
 
 ### Playback
 
@@ -110,6 +150,7 @@ These are the default shortcuts. Change them from File > Keyboard shortcuts. On 
 | Volume up / down | Ctrl+Up / Down | Command+Up / Down |
 | Mute | Ctrl+0 | Command+0 |
 | Shuffle | Ctrl+U | Command+U |
+| Play a random album | Ctrl+Shift+Y | Command+Shift+Y |
 | Repeat | Ctrl+R | Command+R |
 | Say what is playing | Ctrl+I | Command+I |
 | Say elapsed and remaining time | Ctrl+T | Command+T |

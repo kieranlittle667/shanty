@@ -102,8 +102,9 @@ fn shuffle_after(entries: &mut [Entry], fixed: usize) {
     }
 }
 
-/// Some of `songs` chosen at random, in a random order. `count` is how many at most.
-pub fn sample(mut songs: Vec<Song>, count: usize) -> Vec<Song> {
+/// Some of `songs`, or anything else, chosen at random, in a random order. `count` is how many at
+/// most.
+pub fn sample<T>(mut songs: Vec<T>, count: usize) -> Vec<T> {
     for i in (1..songs.len()).rev() {
         let j = (random() % (i as u64 + 1)) as usize;
         songs.swap(i, j);

@@ -1,24 +1,17 @@
 //! One player: reading its description and sending it commands.
 
-use std::{collections::HashMap, io::Read, net::IpAddr, time::Duration};
+use std::{collections::HashMap, net::IpAddr, time::Duration};
 
 use ureq::Agent;
 use url::Url;
 
 use crate::{
-    Error, Result, is_local,
-    xml::{self, elements, escape},
+    Error, Result,
+    device::{self, Description, Service, TIMEOUT},
+    xml,
 };
 
-const DESCRIPTION_LIMIT: u64 = 256 * 1024;
 const ANSWER_LIMIT: u64 = 256 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(6);
-
-#[derive(Clone)]
-struct Service {
-    kind: String,
-    url: Url,
-}
 
 /// A player that can be sent songs to play.
 #[derive(Clone)]
@@ -59,35 +52,6 @@ pub struct Position {
     pub duration_ms: Option<u64>,
 }
 
-fn agent() -> Agent {
-    Agent::config_builder()
-        .http_status_as_error(false)
-        // Nothing here should ever be sent elsewhere.
-        .max_redirects(0)
-        .max_redirects_will_error(false)
-        .timeout_global(Some(TIMEOUT))
-        .user_agent(concat!("Shanty/", env!("CARGO_PKG_VERSION"), " UPnP/1.1"))
-        .build()
-        .into()
-}
-
-fn network(error: &ureq::Error) -> Error {
-    Error::Network(match error {
-        ureq::Error::Timeout(_) => "it didn't answer in time".to_owned(),
-        ureq::Error::ConnectionFailed => "the connection was refused".to_owned(),
-        _ => "the request failed".to_owned(),
-    })
-}
-
-fn read(response: ureq::http::Response<ureq::Body>, limit: u64) -> Result<String> {
-    let mut data = Vec::new();
-    response.into_body().into_reader().take(limit + 1).read_to_end(&mut data)?;
-    if data.len() as u64 > limit {
-        return Err(Error::Invalid("the answer was too large".into()));
-    }
-    Ok(String::from_utf8_lossy(&data).into_owned())
-}
-
 /// `H:MM:SS` for a length of time.
 pub fn format_time(ms: u64) -> String {
     let seconds = ms / 1000;
@@ -118,61 +82,21 @@ impl Renderer {
 
     /// As [`Self::from_location`], giving up sooner on an address where nothing is listening.
     pub(crate) fn from_location_within(location: &Url, connect: Duration) -> Result<Self> {
-        let address: IpAddr = match location.host() {
-            Some(url::Host::Ipv4(a)) => IpAddr::V4(a),
-            Some(url::Host::Ipv6(a)) => IpAddr::V6(a),
-            _ => return Err(Error::NotLocal),
-        };
-        if location.scheme() != "http" || !is_local(address) {
-            return Err(Error::NotLocal);
-        }
-        let agent = agent();
-        let request = agent.get(location.as_str()).config().timeout_connect(Some(connect)).build();
-        let response = request.call().map_err(|e| network(&e))?;
-        if !response.status().is_success() {
-            return Err(Error::Invalid(format!("the description gave HTTP {}", response.status().as_u16())));
-        }
-        let nodes = elements(&read(response, DESCRIPTION_LIMIT)?)?;
-        let top = |name: &str| {
-            nodes
-                .iter()
-                .find(|n| n.path.len() == 3 && n.path[1] == "device" && n.name() == name)
-                .map(|n| n.text.clone())
-        };
-        let mut services: Vec<(String, Option<String>)> = Vec::new();
-        for node in nodes.iter().filter(|n| n.path.iter().any(|p| p == "service")) {
-            match node.name() {
-                "serviceType" => services.push((node.text.clone(), None)),
-                "controlURL" => {
-                    if let Some(last) = services.last_mut() {
-                        last.1 = Some(node.text.clone());
-                    }
-                }
-                _ => {}
-            }
-        }
-        let find = |needle: &str| -> Result<Option<Service>> {
-            let Some((kind, Some(path))) = services.iter().find(|(kind, _)| kind.contains(needle)).cloned() else {
-                return Ok(None);
-            };
-            let url = location.join(&path).map_err(|_| Error::Invalid("a bad control address".into()))?;
-            // A description may only send commands to the player that published it.
-            if url.scheme() != "http" || url.host() != location.host() {
-                return Err(Error::NotLocal);
-            }
-            Ok(Some(Service { kind, url }))
-        };
+        let agent = device::agent();
+        let about = Description::read(&agent, location, connect)?;
         let transport =
-            find(":AVTransport:")?.ok_or_else(|| Error::Invalid("it can't play audio sent to it".into()))?;
-        let rendering = find(":RenderingControl:")?;
-        let topology = find(":ZoneGroupTopology:")?;
+            about.service(":AVTransport:")?.ok_or_else(|| Error::Invalid("it can't play audio sent to it".into()))?;
+        let rendering = about.service(":RenderingControl:")?;
+        let topology = about.service(":ZoneGroupTopology:")?;
+        let address = about.address;
         // Sonos gives the room a speaker is in separately, and a friendly name that is mostly its
         // address and serial number.
-        let name = top("roomName")
-            .or_else(|| top("friendlyName"))
+        let name = about
+            .top("roomName")
+            .or_else(|| about.top("friendlyName"))
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| address.to_string());
-        let id = top("UDN").unwrap_or_else(|| address.to_string());
+        let id = about.top("UDN").unwrap_or_else(|| address.to_string());
         Ok(Self { name, id, address, transport, rendering, topology, agent })
     }
 
@@ -201,35 +125,7 @@ impl Renderer {
         instance: &str,
         args: &[(&str, String)],
     ) -> Result<HashMap<String, String>> {
-        let mut body = format!(
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
-             s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:{action} xmlns:u=\"{}\">\
-             {instance}",
-            escape(&service.kind)
-        );
-        for (name, value) in args {
-            body += &format!("<{name}>{}</{name}>", escape(value));
-        }
-        body += &format!("</u:{action}></s:Body></s:Envelope>");
-        let response = self
-            .agent
-            .post(service.url.as_str())
-            .header("Content-Type", "text/xml; charset=\"utf-8\"")
-            .header("SOAPACTION", format!("\"{}#{action}\"", service.kind))
-            .send(body.as_str())
-            .map_err(|e| network(&e))?;
-        let status = response.status().as_u16();
-        let text = read(response, ANSWER_LIMIT)?;
-        let nodes = xml::elements(&text).unwrap_or_default();
-        if !(200..300).contains(&status) {
-            let find = |name: &str| nodes.iter().find(|n| n.name() == name).map(|n| n.text.clone());
-            return match find("errorCode").and_then(|c| c.parse().ok()) {
-                Some(code) => Err(Error::Rejected(code, find("errorDescription").unwrap_or_default())),
-                None => Err(Error::Network(format!("HTTP {status}"))),
-            };
-        }
-        // Envelope, Body, the response, then each value.
-        Ok(nodes.into_iter().filter(|n| n.path.len() == 4).map(|n| (n.name().to_owned(), n.text)).collect())
+        device::send(&self.agent, service, action, instance, args, ANSWER_LIMIT)
     }
 
     fn av(&self, action: &str, args: &[(&str, String)]) -> Result<HashMap<String, String>> {

@@ -210,6 +210,10 @@ impl Item {
                 if p.readonly { "read only".into() } else { String::new() },
             ]),
             Self::Folder(f) => join(&[f.name.clone(), "music folder".into()]),
+            // Folders from all over say where each one is.
+            Self::Directory(d) if !d.description.is_empty() => {
+                join(&[d.display_title().to_owned(), format!("folder in {}", d.description)])
+            }
             Self::Directory(d) => join(&[d.display_title().to_owned(), "folder".into()]),
             Self::Radio(r) => join(std::slice::from_ref(&r.name)),
             Self::Channel(c) => join(&[c.title.clone(), c.status.clone(), c.error_message.clone()]),

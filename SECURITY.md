@@ -25,6 +25,7 @@ Please report security problems privately: use **Report a vulnerability** on the
 * **Unencrypted connections**, once you allow them.
 * **A malicious server** can still send you anything it likes as music, and audio is decoded in Shanty's own process. The decoders are written in Rust, but have not been audited as part of this project.
 * **Other software running as you** can use your credential store and read your settings.
+* **Media servers** (UPnP and DLNA) have no sign-in and use plain `http`, so others on your network can see what you play. Shanty only connects to media servers at local network addresses, and only fetches songs from the server that listed them.
 * **Internet radio** connects to whatever address the station has, without your sign-in. That station sees your network address.
 * **Portable copies** keep settings and logs beside the program. Don't unpack one into a folder other people can write to.
 

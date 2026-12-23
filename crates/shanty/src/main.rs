@@ -10,6 +10,7 @@ mod airfoil;
 mod app;
 mod commands;
 mod dialogs;
+mod folders;
 mod help;
 mod items;
 #[cfg(target_os = "macos")]
@@ -20,6 +21,7 @@ mod media;
 mod playback;
 mod prefs;
 mod servers;
+mod source;
 mod tasks;
 mod text;
 mod update;

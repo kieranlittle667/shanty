@@ -7,6 +7,7 @@ I've tested Shanty with NVDA on Windows and VoiceOver on macOS.
 ## Features
 
 - Browse and search your music library.
+- Browse UPnP and DLNA media servers by folder.
 - Gapless playback, optional crossfade, ReplayGain, shuffle, repeat and a sleep timer.
 - Queue synchronisation, playlists, ratings, favourites and bookmarks.
 - Lyrics, scrobbling, internet radio, podcasts, downloads and sharing.

@@ -8,7 +8,7 @@ use std::{
 };
 
 use shanty_api::{
-    Result, StreamOptions, Subsonic,
+    Error, Result, StreamOptions, Subsonic,
     models::{RadioStation, Song, StructuredLyrics},
     public,
 };
@@ -21,6 +21,8 @@ use shanty_core::{
     config::{ReplayGainMode, Settings},
     queue::{History, Queue},
 };
+
+use crate::source::Source;
 
 /// File types the built-in decoders play. Anything else is converted by the server.
 const PLAYABLE: [&str; 12] = ["mp3", "flac", "ogg", "oga", "m4a", "m4b", "mp4", "aac", "wav", "aiff", "aif", "mka"];
@@ -112,7 +114,7 @@ pub struct Player {
     local_volume: u8,
     pub queue: Queue,
     pub history: History,
-    api: Option<Arc<Subsonic>>,
+    source: Option<Source>,
     current: Option<Loaded>,
     next: Option<Loaded>,
     /// What was readied to follow and then given up. The engine may already have moved on to it.
@@ -250,7 +252,7 @@ impl Player {
             local_volume: settings.volume,
             queue: Queue::default(),
             history: History::default(),
-            api: None,
+            source: None,
             current: None,
             next: None,
             dropped: None,
@@ -286,12 +288,17 @@ impl Player {
     }
 
     /// Switches to another server, or to none.
-    pub fn set_server(&mut self, api: Option<Arc<Subsonic>>) {
+    pub fn set_server(&mut self, source: Option<Source>) {
         self.stop();
         self.queue.clear();
         self.history.clear();
         self.unsaved = false;
-        self.api = api;
+        self.source = source;
+    }
+
+    /// The server to tell what is being listened to, if it is one that wants to know.
+    fn listener(&self) -> Option<&Arc<Subsonic>> {
+        self.source.as_ref()?.subsonic()
     }
 
     /// The name of the other device playing, or nothing when it is this computer.
@@ -413,16 +420,28 @@ impl Player {
         start_ms: u64,
         convert: bool,
     ) -> Option<(Track, Loaded)> {
-        let api = Arc::clone(self.api.as_ref()?);
-        let options = stream_options(song, settings.max_bit_rate, convert);
-        let converted = options.format.as_deref() != Some("raw");
-        let converted_to = options.max_bit_rate.filter(|_| converted);
-        let id = stream_id(song).to_owned();
-        let open: Opener = Arc::new(move |offset| {
-            let mut options = options.clone();
-            options.time_offset = (offset > 0).then_some(offset);
-            api.stream(&id, &options)
-        });
+        let (open, converted, converted_to): (Opener, bool, Option<u32>) = match self.source.clone()? {
+            Source::Subsonic(api) => {
+                let options = stream_options(song, settings.max_bit_rate, convert);
+                let converted = options.format.as_deref() != Some("raw");
+                let converted_to = options.max_bit_rate.filter(|_| converted);
+                let id = stream_id(song).to_owned();
+                let open: Opener = Arc::new(move |offset| {
+                    let mut options = options.clone();
+                    options.time_offset = (offset > 0).then_some(offset);
+                    api.stream(&id, &options)
+                });
+                (open, converted, converted_to)
+            }
+            // A media server only has the files as they are.
+            Source::Media(_) if convert => return None,
+            Source::Media(media) => {
+                let song = song.clone();
+                let open: Opener =
+                    Arc::new(move |offset| if offset > 0 { Err(Error::NotSupported) } else { media.stream(&song) });
+                (open, false, None)
+            }
+        };
         let token = self.token();
         // Evening out the volume replaces ReplayGain, which would otherwise count twice.
         let level = settings
@@ -665,7 +684,7 @@ impl Player {
     }
 
     fn report(&mut self, state: &'static str) {
-        let (Some(api), Some(song)) = (&self.api, self.current_song()) else {
+        let (Some(api), Some(song)) = (self.listener(), self.current_song()) else {
             return;
         };
         if !api.supports("playbackReport") {
@@ -754,7 +773,7 @@ impl Player {
             return;
         }
         self.failures = 0;
-        if let (Some(api), Some(song)) = (&self.api, self.current_song())
+        if let (Some(api), Some(song)) = (self.listener(), self.current_song())
             && settings.scrobble
         {
             let id = song.id.clone();
@@ -773,7 +792,7 @@ impl Player {
         let enough = if length > 0 { SCROBBLE_AFTER_MS.min(length / 2).max(1000) } else { SCROBBLE_AFTER_MS };
         if !self.scrobbled && position >= enough {
             self.scrobbled = true;
-            if let (Some(api), true) = (&self.api, settings.scrobble) {
+            if let (Some(api), true) = (self.listener(), settings.scrobble) {
                 let id = song.id.clone();
                 let now =
                     SystemTime::now().duration_since(UNIX_EPOCH).ok().and_then(|d| i64::try_from(d.as_millis()).ok());
@@ -957,6 +976,33 @@ mod tests {
         Song { suffix: suffix.into(), bit_rate: Some(bit_rate), ..Song::default() }
     }
 
+    /// A media server's files are played as they are, whatever the settings say, as it can't convert.
+    #[test]
+    fn a_media_server_is_never_asked_to_convert() {
+        use shanty_upnp::{MediaServer, fake::FakeServer};
+
+        let fake = FakeServer::start();
+        let file = std::env::temp_dir().join(format!("shanty-folders-{}-player.json", std::process::id()));
+        let library = crate::folders::Library::open(MediaServer::from_location(&fake.location).unwrap(), file).unwrap();
+        let songs = library.songs("album").unwrap();
+        let settings = Settings { max_bit_rate: 128, ..Settings::default() };
+        let engine = FakeEngine::default();
+        let mut player = Player::on(Box::new(engine.clone()), &settings);
+        player.set_server(Some(Source::Media(Arc::new(library))));
+        player.play_songs(songs.clone(), Some(0), &settings);
+        let (track, loaded) = player.track_for(1, &songs[0], &settings, 0, false).unwrap();
+        assert!(!loaded.converted && !track.server_seek);
+        let mut audio = Vec::new();
+        std::io::Read::read_to_end(&mut (track.open)(0).unwrap().reader, &mut audio).unwrap();
+        assert_eq!(audio, FakeServer::AUDIO);
+        assert!(player.track_for(1, &songs[0], &settings, 0, true).is_none());
+        // One that won't play is passed over for the next.
+        let token = engine.0.borrow().loads[0].0;
+        engine.says(Event::Failed(token, "a bad file".into()));
+        player.tick(&settings);
+        assert_eq!(player.current_song().map(|s| s.title.as_str()), Some("Two"));
+    }
+
     /// What a pretend engine was told, and what it is to say.
     #[derive(Default)]
     struct Pretend {
@@ -1023,7 +1069,7 @@ mod tests {
         let mut player = Player::on(Box::new(engine.clone()), &settings);
         let server = shanty_api::ServerUrl::parse("http://127.0.0.1:9", false).unwrap();
         let auth = shanty_api::Auth::ApiKey(shanty_api::Zeroizing::new(String::new()));
-        player.api = Some(Arc::new(Subsonic::new(server, auth).unwrap()));
+        player.source = Some(Source::Subsonic(Arc::new(Subsonic::new(server, auth).unwrap())));
         let songs = ["a", "b", "c"].map(|id| Song { id: id.into(), duration: Some(100), ..song("flac", 900) });
         player.play_songs(songs.into(), Some(0), &settings);
         let (token, _) = engine.loaded();

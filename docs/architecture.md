@@ -7,7 +7,7 @@ Shanty is a Rust workspace split into five crates.
 - [shanty](../crates/shanty): the desktop application and its wxDragon interface.
 - [shanty-api](../crates/shanty-api): the Subsonic/OpenSubsonic and Navidrome clients, URL validation, HTTP transport and API models.
 - [shanty-core](../crates/shanty-core): audio playback, decoding and buffering, queue management, settings, credentials and file handling.
-- [shanty-upnp](../crates/shanty-upnp): finding and controlling UPnP and DLNA players, and serving songs to them.
+- [shanty-upnp](../crates/shanty-upnp): finding and controlling UPnP and DLNA players, serving songs to them, and browsing media servers.
 - [xtask](../crates/xtask): release packaging and third-party licence notices.
 
 ## Finding your way around the application
@@ -18,6 +18,7 @@ Within `crates/shanty/src`:
 - `app.rs`: application state and main window.
 - `mac_list.rs`: the main list on macOS.
 - `actions.rs`: central list of menu commands, labels and default keyboard shortcuts.
+- `source.rs`, `folders.rs`: where music comes from, and browsing, indexing and searching a media server.
 - `views.rs`, `items.rs`: browsing and representing server items.
 - `commands.rs`, `admin.rs`: commands and server administration.
 - `playback.rs`, `media.rs`: playback coordination, system media controls and global shortcuts.
