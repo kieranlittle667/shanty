@@ -54,6 +54,8 @@ pub enum Item {
         resource: &'static str,
         value: Value,
     },
+    /// Goes back to what a folder was opened from.
+    Up,
     /// Fetches the next page of the view it ends.
     More,
     /// Text with nothing to do.
@@ -158,6 +160,7 @@ impl Item {
             Self::User(u) => ("user", u.username.clone()),
             Self::Chat(m) => ("chat", format!("{}-{row}", m.time)),
             Self::Record { resource, value } => (*resource, record_id(value)),
+            Self::Up => ("up", String::new()),
             Self::More => ("more", String::new()),
             Self::Note(text) => ("note", text.clone()),
         };
@@ -247,6 +250,8 @@ impl Item {
             }
             Self::Chat(m) => join(&[m.username.clone(), m.message.clone()]),
             Self::Record { resource, value } => record_label(resource, value),
+            // In words too, as a screen reader may be set not to read the dots.
+            Self::Up => ".. up a level".into(),
             Self::More => "More results, press Enter".into(),
             Self::Note(text) => text.clone(),
         }

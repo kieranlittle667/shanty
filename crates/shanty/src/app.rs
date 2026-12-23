@@ -204,6 +204,17 @@ fn rows(items: Vec<Item>) -> Vec<(String, Item)> {
         .collect()
 }
 
+/// Puts a row that goes up a level above a folder's own rows, so that a folder with one thing in it
+/// has somewhere to arrow to. A folder still opens on the first thing in it.
+fn add_way_up(items: &mut Vec<Item>, select: Select<String>) -> Select<String> {
+    items.insert(0, Item::Up);
+    match select {
+        // The same keys `show_items` will make.
+        Select::Start => rows(items.clone()).get(1).map_or(Select::Start, |(key, _)| Select::Key(key.clone())),
+        other => other,
+    }
+}
+
 /// The key of the row to land on: the one with `key`, or whatever is now at `row` if it has gone.
 fn landing<'a>(rows: &'a [(String, Item)], key: &str, row: usize) -> Option<&'a str> {
     let at = rows.iter().position(|(k, _)| k == key).unwrap_or_else(|| row.min(rows.len().saturating_sub(1)));
@@ -1052,6 +1063,15 @@ impl App {
             .map_or(Select::Start, |(key, _)| Select::Key(key))
     }
 
+    /// Whether the list shows a folder that was opened from another list.
+    fn inside_folder(&self) -> bool {
+        let state = self.state.borrow();
+        state.stacks.get(state.section).is_some_and(|stack| {
+            stack.len() > 1
+                && stack.last().is_some_and(|p| matches!(p.view, View::Directory { .. } | View::Indexes { .. }))
+        })
+    }
+
     fn show_loaded(&self, loaded: Loaded, select: Select<String>, speak: bool) {
         let mut items = loaded.items;
         let number = items.len() as i64;
@@ -1061,6 +1081,7 @@ impl App {
         if items.is_empty() {
             items.push(Item::Note("Nothing here".into()));
         }
+        let select = if self.inside_folder() { add_way_up(&mut items, select) } else { select };
         self.show_items(items, select, false);
         let title = self.title_of(&self.view());
         let message = format!("{title}, {}", count(number, "item", "items"));
@@ -1485,6 +1506,7 @@ impl App {
             A::GoPlaylists => self.go_to(&View::Playlists),
             A::ChooseLibrary => self.choose_library(),
             A::Open if matches!(self.selected(), Some((_, Item::More))) => self.load_more(),
+            A::Open if matches!(self.selected(), Some((_, Item::Up))) => self.back(),
             _ => commands::run(self, action),
         }
     }
@@ -1744,5 +1766,16 @@ mod tests {
         assert_eq!(landing(&list(&["a", "c"]), "note:b", 1), Some("note:c"));
         assert_eq!(landing(&list(&["a", "b"]), "note:c", 2), Some("note:b"));
         assert_eq!(landing(&[], "note:c", 2), None);
+    }
+
+    #[test]
+    fn a_folder_opens_on_the_first_thing_in_it_below_the_way_up() {
+        let mut items = vec![Item::Note("only".into())];
+        let select = add_way_up(&mut items, Select::Start);
+        assert!(matches!(items[..], [Item::Up, Item::Note(_)]));
+        assert!(matches!(select, Select::Key(key) if key == "note:only"));
+        // Coming back to a folder keeps the place that was left.
+        let mut items = vec![Item::Note("a".into()), Item::Note("b".into())];
+        assert!(matches!(add_way_up(&mut items, Select::Key("note:b".into())), Select::Key(key) if key == "note:b"));
     }
 }

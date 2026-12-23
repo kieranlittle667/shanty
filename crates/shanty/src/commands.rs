@@ -83,7 +83,7 @@ pub fn applies(action: Action, item: &Item, view: &View, state: &State) -> bool 
         A::Share => {
             matches!(item, Item::Album(_) | Item::Playlist(_)) || (is_song && !matches!(item, Item::Episode(_)))
         }
-        A::Properties => !matches!(item, Item::Note(_) | Item::Link { .. } | Item::More),
+        A::Properties => !matches!(item, Item::Note(_) | Item::Link { .. } | Item::Up | Item::More),
         A::AboutItem => is_song || matches!(item, Item::Artist(_) | Item::Album(_)),
         A::Edit => {
             matches!(item, Item::Playlist(p) if !p.readonly || native)
@@ -410,7 +410,7 @@ fn open(app: &Rc<App>, item: &Item) {
         }
         Item::Chat(m) => dialogs::show_text(&app.frame, &clean(&m.username), &clean(&m.message)),
         Item::Share(_) | Item::User(_) | Item::Record { .. } => properties(app, item),
-        Item::More | Item::Note(_) => {}
+        Item::Up | Item::More | Item::Note(_) => {}
     }
 }
 

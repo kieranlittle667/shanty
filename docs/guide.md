@@ -79,7 +79,7 @@ To add one:
 The sections are:
 
 * **Queue** and **History**, as for other servers.
-* **Folders**: your music folders. Press Enter to open a folder and Backspace to go back. Press Ctrl+Enter on a folder to play everything in it, including the folders inside it.
+* **Folders**: your music folders. Press Enter to open a folder and Backspace to go back. You can also go back by pressing Enter on **.. up a level**, above the first item in a folder. Press Ctrl+Enter on a folder to play everything in it, including the folders inside it.
 * **Random albums**: up to 50 albums picked at random. Press F5 for another 50.
 * **Whole server**: everything the server lists, such as its own lists of artists and genres.
 
