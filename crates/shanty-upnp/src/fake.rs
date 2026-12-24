@@ -5,7 +5,10 @@
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -325,10 +328,12 @@ impl FakeServer {
     pub fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
         let port = listener.local_addr().expect("an address").port();
+        let browsing = Arc::new(AtomicUsize::new(0));
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                let browsing = Arc::clone(&browsing);
                 thread::spawn(move || {
-                    let _ = serve(stream, port);
+                    let _ = serve(stream, port, &browsing);
                 });
             }
         });
@@ -364,7 +369,7 @@ fn listing(folder: &str, port: u16) -> Option<Vec<String>> {
     })
 }
 
-fn serve(mut stream: TcpStream, port: u16) -> std::io::Result<()> {
+fn serve(mut stream: TcpStream, port: u16, browsing: &AtomicUsize) -> std::io::Result<()> {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
@@ -403,7 +408,12 @@ fn serve(mut stream: TcpStream, port: u16) -> std::io::Result<()> {
     }
     let nodes = elements(&String::from_utf8_lossy(&body)).unwrap_or_default();
     let value = |name: &str| nodes.iter().find(|n| n.name() == name).map(|n| n.text.clone()).unwrap_or_default();
-    let Some(entries) = listing(&value("ObjectID"), port) else {
+    // As Synology's server can, this answers with another folder if asked for two at once.
+    let overlaps = browsing.fetch_add(1, Ordering::SeqCst) > 0;
+    thread::sleep(Duration::from_millis(3));
+    browsing.fetch_sub(1, Ordering::SeqCst);
+    let folder = if overlaps { "music".to_owned() } else { value("ObjectID") };
+    let Some(entries) = listing(&folder, port) else {
         let fault = "<s:Fault><detail><UPnPError><errorCode>701</errorCode>\
                      <errorDescription>No such object</errorDescription></UPnPError></detail></s:Fault>";
         return respond(&mut stream, "500 Internal Server Error", &envelope(fault));
