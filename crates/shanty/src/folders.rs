@@ -6,10 +6,9 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock,
+        Arc, Mutex, PoisonError, RwLock,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
     time::{Duration, SystemTime},
 };
 
@@ -24,8 +23,6 @@ use crate::{
     views::{Loaded, PAGE, View},
 };
 
-/// Folders read at a time while making the index.
-const READERS: usize = 4;
 /// The most folders read, which stops a server whose folders never end.
 const MAX_FOLDERS: usize = 200_000;
 const MAX_DEPTH: usize = 32;
@@ -36,8 +33,9 @@ const ALBUM_SONGS: usize = 3;
 /// How many random albums are listed.
 const RANDOM_ALBUMS: usize = 50;
 const FOLDERS_FOUND: usize = 200;
-/// Changed when the saved index would no longer be understood.
-const FORMAT: u32 = 1;
+/// Changed when saved indexes should be made again. Those made by 0.9.0 can have one folder's
+/// contents in another.
+const FORMAT: u32 = 2;
 
 fn error(error: shanty_upnp::Error) -> Error {
     use shanty_upnp::Error as E;
@@ -281,23 +279,6 @@ impl Index {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Folders waiting to be read, and what has been read so far.
-#[derive(Default)]
-struct Reading {
-    /// Places in the index's folders, and how deep each is.
-    waiting: Vec<(usize, usize)>,
-    /// How many are being read now.
-    busy: usize,
-    /// Containers met already, so a folder that holds itself isn't read for ever.
-    met: HashSet<String>,
-    index: Index,
-    failed: Option<Error>,
-}
-
 /// A media server's music.
 pub struct Library {
     server: MediaServer,
@@ -355,7 +336,7 @@ impl Library {
         if let Some(index) = self.ready() {
             return Ok(index);
         }
-        let _making = lock(&self.making);
+        let _making = self.making.lock().unwrap_or_else(PoisonError::into_inner);
         // It may have been made while this waited.
         match self.ready() {
             Some(index) => Ok(index),
@@ -365,7 +346,7 @@ impl Library {
 
     /// Reads every folder again. The old index stays in use until this is done.
     pub fn refresh(&self) -> Result<Arc<Index>> {
-        let _making = lock(&self.making);
+        let _making = self.making.lock().unwrap_or_else(PoisonError::into_inner);
         self.make()
     }
 
@@ -383,77 +364,40 @@ impl Library {
         Ok(index)
     }
 
+    /// Reads every folder, one at a time, as Synology's server mixes up requests that overlap.
     fn read_all(&self) -> Result<Index> {
         let first = Folder { id: self.start.id.clone(), title: self.start.title.clone(), parent: None };
-        let state = Mutex::new(Reading {
-            waiting: vec![(0, 0)],
-            met: HashSet::from([first.id.clone()]),
-            index: Index { format: FORMAT, start: first.id.clone(), folders: vec![first], songs: Vec::new() },
-            ..Reading::default()
-        });
-        let changed = Condvar::new();
-        thread::scope(|scope| {
-            for _ in 0..READERS {
-                scope.spawn(|| self.read_some(&state, &changed));
+        // Containers met already, so a folder that holds itself isn't read for ever.
+        let mut met = HashSet::from([first.id.clone()]);
+        let mut index = Index { format: FORMAT, start: first.id.clone(), folders: vec![first], songs: Vec::new() };
+        // Places in the index's folders, and how deep each is.
+        let mut waiting = vec![(0, 0)];
+        while let Some((at, depth)) = waiting.pop() {
+            if self.closed.load(Ordering::SeqCst) {
+                return Err(Error::Network("another server was chosen".into()));
             }
-        });
-        let state = state.into_inner().unwrap_or_else(PoisonError::into_inner);
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(Error::Network("another server was chosen".into()));
-        }
-        match state.failed {
-            Some(error) => Err(error),
-            None => Ok(state.index),
-        }
-    }
-
-    /// Reads folders until there are none left.
-    fn read_some(&self, state: &Mutex<Reading>, changed: &Condvar) {
-        loop {
-            let (at, depth, id) = {
-                let mut reading = lock(state);
-                loop {
-                    if reading.failed.is_some() || self.closed.load(Ordering::SeqCst) {
-                        changed.notify_all();
-                        return;
-                    }
-                    if let Some((at, depth)) = reading.waiting.pop() {
-                        reading.busy += 1;
-                        break (at, depth, reading.index.folders[at].id.clone());
-                    }
-                    if reading.busy == 0 {
-                        changed.notify_all();
-                        return;
-                    }
-                    reading = changed.wait(reading).unwrap_or_else(PoisonError::into_inner);
-                }
-            };
+            let id = index.folders[at].id.clone();
             // A NAS that is busy can miss a request, so each gets a second try.
-            let listed = self.server.list(&id).or_else(|_| self.server.list(&id));
-            let mut reading = lock(state);
-            reading.busy -= 1;
-            match listed {
-                Ok(entries) => {
-                    for entry in entries {
-                        match entry {
-                            Entry::Container(c) => {
-                                let room = depth < MAX_DEPTH && reading.index.folders.len() < MAX_FOLDERS;
-                                if room && reading.met.insert(c.id.clone()) {
-                                    let place = reading.index.folders.len();
-                                    reading.index.folders.push(Folder { id: c.id, title: c.title, parent: Some(at) });
-                                    reading.waiting.push((place, depth + 1));
-                                }
-                            }
-                            Entry::Item(i) => reading.index.songs.push(Found::new(at, song(i))),
+            let entries = match self.server.list(&id).or_else(|_| self.server.list(&id)) {
+                Ok(entries) => entries,
+                // Gone since it was listed.
+                Err(shanty_upnp::Error::Rejected(701, _)) => continue,
+                Err(why) => return Err(error(why)),
+            };
+            for entry in entries {
+                match entry {
+                    Entry::Container(c) => {
+                        let room = depth < MAX_DEPTH && index.folders.len() < MAX_FOLDERS;
+                        if room && met.insert(c.id.clone()) {
+                            waiting.push((index.folders.len(), depth + 1));
+                            index.folders.push(Folder { id: c.id, title: c.title, parent: Some(at) });
                         }
                     }
+                    Entry::Item(i) => index.songs.push(Found::new(at, song(i))),
                 }
-                // Gone since it was listed.
-                Err(shanty_upnp::Error::Rejected(701, _)) => {}
-                Err(why) => reading.failed = Some(error(why)),
             }
-            changed.notify_all();
         }
+        Ok(index)
     }
 
     fn list(&self, id: &str) -> Result<Vec<Item>> {
@@ -660,6 +604,9 @@ mod tests {
         assert!(!library.is_stale());
         assert_eq!(load(&file, "folders").unwrap().songs(), 8);
         assert!(load(&file, "somewhere else").is_none());
+        // One from a version that read it differently isn't used.
+        fs::write(&file, fs::read_to_string(&file).unwrap().replacen("\"format\":2", "\"format\":1", 1)).unwrap();
+        assert!(load(&file, "folders").is_none());
         let _ = fs::remove_file(file);
     }
 
@@ -724,7 +671,7 @@ mod tests {
             about: About::default(),
         });
         for _ in 0..40 {
-            thread::sleep(Duration::from_millis(250));
+            std::thread::sleep(Duration::from_millis(250));
             if engine.status().state == State::Playing && engine.status().position_ms > 1500 {
                 break;
             }
