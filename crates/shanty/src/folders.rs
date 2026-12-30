@@ -5,10 +5,7 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex, PoisonError, RwLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
     time::{Duration, SystemTime},
 };
 
@@ -291,8 +288,8 @@ pub struct Library {
     index: RwLock<Option<Arc<Index>>>,
     /// Held while the index is being made, so it is only made once.
     making: Mutex<()>,
-    /// Set when another server is chosen.
-    closed: AtomicBool,
+    /// Set when another server is chosen. Held while the index is saved, so none is saved after that.
+    closed: Mutex<bool>,
 }
 
 impl Library {
@@ -309,13 +306,19 @@ impl Library {
             file,
             index: RwLock::new(saved),
             making: Mutex::new(()),
-            closed: AtomicBool::new(false),
+            closed: Mutex::new(false),
         })
     }
 
-    /// Stops anything still being read.
+    /// Stops anything still being read. Once this returns, the index's file is left alone.
     pub fn close(&self) {
-        self.closed.store(true, Ordering::SeqCst);
+        *self.closed.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
+    /// Fails if the library has been closed, and otherwise keeps it open until the guard is dropped.
+    fn still_open(&self) -> Result<MutexGuard<'_, bool>> {
+        let closed = self.closed.lock().unwrap_or_else(PoisonError::into_inner);
+        if *closed { Err(Error::Network("another server was chosen".into())) } else { Ok(closed) }
     }
 
     /// Whether the index should be made, or made again.
@@ -354,10 +357,16 @@ impl Library {
         if !self.by_folder {
             return Err(Error::BadResponse("it doesn't offer a list of folders".into()));
         }
-        let index = Arc::new(self.read_all()?);
+        self.keep(self.read_all()?)
+    }
+
+    /// Saves an index and starts using it, unless another server was chosen while it was being read.
+    fn keep(&self, index: Index) -> Result<Arc<Index>> {
+        let index = Arc::new(index);
+        let data = serde_json::to_vec(&*index);
+        let _open = self.still_open()?;
         // Without a saved copy it is only made again next time.
-        if let Err(error) = serde_json::to_vec(&*index).map_err(Into::into).and_then(|d| write_private(&self.file, &d))
-        {
+        if let Err(error) = data.map_err(Into::into).and_then(|d| write_private(&self.file, &d)) {
             tracing::warn!(%error, "couldn't save the index of folders");
         }
         *self.index.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&index));
@@ -373,9 +382,7 @@ impl Library {
         // Places in the index's folders, and how deep each is.
         let mut waiting = vec![(0, 0)];
         while let Some((at, depth)) = waiting.pop() {
-            if self.closed.load(Ordering::SeqCst) {
-                return Err(Error::Network("another server was chosen".into()));
-            }
+            drop(self.still_open()?);
             let id = index.folders[at].id.clone();
             // A NAS that is busy can miss a request, so each gets a second try.
             let entries = match self.server.list(&id).or_else(|_| self.server.list(&id)) {
@@ -688,6 +695,16 @@ mod tests {
         library.close();
         assert!(library.refresh().is_err());
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn an_index_isnt_saved_if_the_library_closes_after_the_last_folder() {
+        let (library, file) = library("closed-late");
+        let index = library.read_all().unwrap();
+        library.close();
+        assert!(library.keep(index).is_err());
+        assert!(!file.exists());
+        assert!(library.ready().is_none());
     }
 
     #[test]

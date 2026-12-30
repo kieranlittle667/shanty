@@ -160,11 +160,9 @@ fn remove(app: &Rc<App>, server: &Server) {
     if !dialogs::confirm(&app.frame, clean(&question), "Shanty") {
         return;
     }
-    if server.kind == ServerKind::Media {
-        let index = folders::index_file(&app.state.borrow().dir, &server.id);
-        // There may not be one yet.
-        let _ = fs::remove_file(index);
-    } else if let Err(error) = secrets::forget(&server.id) {
+    if server.kind != ServerKind::Media
+        && let Err(error) = secrets::forget(&server.id)
+    {
         app.alert(&format!("Couldn't remove the saved password: {error}"));
     }
     let was_active = {
@@ -176,6 +174,12 @@ fn remove(app: &Rc<App>, server: &Server) {
     app.save_settings();
     if was_active {
         app.connect();
+    }
+    if server.kind == ServerKind::Media {
+        // Only now that connecting has stopped it being read, or it could be saved again. There may
+        // not be one yet.
+        let index = folders::index_file(&app.state.borrow().dir, &server.id);
+        let _ = fs::remove_file(index);
     }
     app.say("Server removed");
 }
