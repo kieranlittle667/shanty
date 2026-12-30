@@ -85,7 +85,7 @@ The sections are:
 
 You can play on this computer or [on another device](#playing-on-other-devices), and use the queue, shuffle, downloads and Mix into the queue as usual.
 
-Search (Ctrl+F) finds folders by name and songs by title, artist or album. Media servers can't search or pick at random themselves, so Shanty reads the folders when you first connect and again once a day. It takes about half a minute for 50,000 songs on a wired network. To read them again after adding music, choose Server > Scan the library.
+Search (Ctrl+F) finds folders by name and songs by title, artist or album. Media servers can't search or pick at random themselves, so Shanty reads the folders when you first connect and again once a day. It takes up to a minute for 50,000 songs on a wired network. To read them again after adding music, choose Server > Scan the library.
 
 For random albums, an album is a folder with at least three songs and no other albums inside it. Folders named CD1, Disc 2 and so on count as part of the album they're in.
 

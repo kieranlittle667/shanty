@@ -1,6 +1,12 @@
 //! Media servers, such as the one on a NAS: listing their folders and fetching their songs.
 
-use std::{collections::HashMap, io::Read, net::IpAddr, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::Read,
+    net::IpAddr,
+    sync::{Arc, Condvar, Mutex, PoisonError},
+    time::Duration,
+};
 
 use quick_xml::{Reader, escape::unescape, events::Event};
 use ureq::Agent;
@@ -22,6 +28,46 @@ const PAGE: u32 = 500;
 const MAX_ENTRIES: usize = 200_000;
 const MAX_DEPTH: usize = 16;
 
+/// Lets one request at a time through to a server, in the order they were made, so that a person
+/// browsing waits for one folder to be read and not for thousands.
+///
+/// Synology's server needs this. Asked for two folders at once, it can answer one with what is in
+/// the other, and nothing in the answer gives it away.
+#[derive(Default)]
+struct Turns {
+    /// The next number to give out, and the number whose turn it is.
+    numbers: Mutex<(u64, u64)>,
+    changed: Condvar,
+}
+
+/// Held by whoever's turn it is.
+struct Turn<'a>(&'a Turns);
+
+impl Turns {
+    /// The turns for the server at `address`, which everything that talks to it shares.
+    fn at(address: IpAddr) -> Arc<Self> {
+        static ALL: Mutex<BTreeMap<IpAddr, Arc<Turns>>> = Mutex::new(BTreeMap::new());
+        Arc::clone(ALL.lock().unwrap_or_else(PoisonError::into_inner).entry(address).or_default())
+    }
+
+    fn wait(&self) -> Turn<'_> {
+        let mut numbers = self.numbers.lock().unwrap_or_else(PoisonError::into_inner);
+        let mine = numbers.0;
+        numbers.0 += 1;
+        while numbers.1 != mine {
+            numbers = self.changed.wait(numbers).unwrap_or_else(PoisonError::into_inner);
+        }
+        Turn(self)
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.numbers.lock().unwrap_or_else(PoisonError::into_inner).1 += 1;
+        self.0.changed.notify_all();
+    }
+}
+
 /// A server of music on the local network that needs no sign-in.
 #[derive(Clone)]
 pub struct MediaServer {
@@ -32,6 +78,7 @@ pub struct MediaServer {
     /// Where its description is.
     pub location: Url,
     directory: Service,
+    turns: Arc<Turns>,
     agent: Agent,
     /// For songs, which take as long as they take.
     streaming: Agent,
@@ -125,6 +172,7 @@ impl MediaServer {
             address,
             location: location.clone(),
             directory,
+            turns: Turns::at(address),
             agent: device::agent_within(Some(BROWSE_TIMEOUT)),
             streaming: device::agent_within(None),
         })
@@ -132,6 +180,7 @@ impl MediaServer {
 
     /// Up to `count` of the things in a container, from the one numbered `start`.
     pub fn browse(&self, container: &str, start: u32, count: u32) -> Result<Page> {
+        let turn = self.turns.wait();
         let answer = device::send(
             &self.agent,
             &self.directory,
@@ -147,6 +196,7 @@ impl MediaServer {
             ],
             ANSWER_LIMIT,
         )?;
+        drop(turn);
         let number = |name: &str| answer.get(name).and_then(|n| n.trim().parse::<u32>().ok());
         let result = answer.get("Result").ok_or_else(|| Error::Invalid("the folder came without a list".into()))?;
         let (entries, seen) = parse(result)?;
@@ -378,6 +428,23 @@ mod tests {
         assert_eq!(audio.content_type, "audio/x-flac");
         assert_eq!((audio.duration_ms, audio.bit_rate), (Some(213_500), Some(1089)));
         assert_eq!((audio.channels, audio.sample_rate), (Some(2), Some(44_100)));
+    }
+
+    #[test]
+    fn folders_asked_for_at_once_are_not_mixed_up() {
+        let fake = FakeServer::start();
+        std::thread::scope(|scope| {
+            for (folder, first) in [("0", "music"), ("folders", "artist"), ("discs", "cd1"), ("artist", "album")] {
+                // Each finds the server for itself, as switching between servers does.
+                let server = MediaServer::from_location(&fake.location).unwrap();
+                scope.spawn(move || {
+                    for _ in 0..10 {
+                        let entries = server.list(folder).unwrap();
+                        assert!(matches!(&entries[0], Entry::Container(c) if c.id == first), "{folder}: {entries:?}");
+                    }
+                });
+            }
+        });
     }
 
     #[test]
